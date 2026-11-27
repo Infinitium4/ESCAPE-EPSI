@@ -212,6 +212,7 @@ export class AudioEngine {
     this.tone(d, { f0: 70, f1: 38, dur: 0.16, vol: vol * 0.9 });
     this.tone(d, { f0: 62, f1: 34, dur: 0.18, vol: vol * 0.6, at: 0.2 });
   }
+  breathe() { if (this.ctx) this.burst(this.master, { freq: 500, q: 0.7, type: 'bandpass', dur: 0.6, vol: 0.05 }); }
   pant() { this.burst(this.master, { freq: 900, q: 0.9, type: 'bandpass', dur: 0.32, vol: 0.09 }); }
 
   // --- ambiance aléatoire (positionnée autour du joueur, étouffée par la distance) ---
@@ -339,19 +340,71 @@ export class AudioEngine {
     this.burst(this.master, { freq: 1800, q: 0.5, type: 'bandpass', dur: 0.9, vol: 0.8 });
     for (const f of [233, 247, 349, 466]) this.tone(this.master, { f0: f, f1: f * 0.9, type: 'sawtooth', dur: 1.1, vol: 0.18, attack: 0.02 });
   }
-  gunshot() {
+  /** Détonation à la 1re personne, selon l'arme : pistolet sec, fusil à pompe énorme et grave, M4 claquant et court. */
+  gunshot(w = 'pistol') {
     if (!this.ctx) return;
-    this.burst(this.master, { freq: 2500, type: 'highpass', dur: 0.12, vol: 0.9 });
-    this.burst(this.master, { freq: 600, dur: 0.25, vol: 0.9 });
-    this.tone(this.master, { f0: 160, f1: 40, dur: 0.3, vol: 0.9 });
-    this.burst(this.verbIn, { freq: 1500, type: 'bandpass', q: 0.5, dur: 0.5, vol: 0.5 });
+    const m = this.master;
+    if (w === 'shotgun') {
+      this.burst(m, { freq: 1800, type: 'highpass', dur: 0.16, vol: 1.1 });
+      this.burst(m, { freq: 380, dur: 0.45, vol: 1.2 });
+      this.tone(m, { f0: 110, f1: 32, dur: 0.5, vol: 1.1 });
+      this.burst(this.verbIn, { freq: 900, type: 'bandpass', q: 0.4, dur: 1.0, vol: 0.8 });
+      // la pompe, juste après
+      this.burst(m, { freq: 2600, q: 4, type: 'bandpass', dur: 0.05, vol: 0.35, at: 0.42 });
+      this.burst(m, { freq: 1700, q: 4, type: 'bandpass', dur: 0.06, vol: 0.4, at: 0.6 });
+    } else if (w === 'rifle') {
+      this.burst(m, { freq: 3200, type: 'highpass', dur: 0.07, vol: 0.85 });
+      this.burst(m, { freq: 800, dur: 0.12, vol: 0.7 });
+      this.tone(m, { f0: 200, f1: 60, dur: 0.14, vol: 0.6 });
+      this.burst(this.verbIn, { freq: 1800, type: 'bandpass', q: 0.5, dur: 0.35, vol: 0.3 });
+    } else {
+      this.burst(m, { freq: 2500, type: 'highpass', dur: 0.12, vol: 0.9 });
+      this.burst(m, { freq: 600, dur: 0.25, vol: 0.9 });
+      this.tone(m, { f0: 160, f1: 40, dur: 0.3, vol: 0.9 });
+      this.burst(this.verbIn, { freq: 1500, type: 'bandpass', q: 0.5, dur: 0.5, vol: 0.5 });
+    }
   }
-  gunshotAt(x, z, occ = 0) {
+  gunshotAt(x, z, occ = 0, w = 'pistol') {
     if (!this.ctx) return;
-    const d = this.pannerAt(x, z, 1.3, occ);
-    this.burst(d, { freq: 2000, type: 'highpass', dur: 0.12, vol: 1.2 });
-    this.burst(d, { freq: 500, dur: 0.3, vol: 1.2 });
-    this.tone(d, { f0: 150, f1: 40, dur: 0.35, vol: 1.2 });
+    const d = this.pannerAt(x, z, 1.3, occ), k = w === 'shotgun' ? 1.5 : w === 'rifle' ? 0.8 : 1.2;
+    this.burst(d, { freq: 2000, type: 'highpass', dur: 0.12, vol: k });
+    this.burst(d, { freq: w === 'shotgun' ? 350 : 500, dur: w === 'rifle' ? 0.15 : 0.3, vol: k });
+    this.tone(d, { f0: w === 'shotgun' ? 110 : 150, f1: 40, dur: 0.35, vol: k });
+  }
+  /** Explosion : souffle, grondement qui roule dans les couloirs, débris. */
+  explosion(x, z, occ = 0, near = 1) {
+    if (!this.ctx) return;
+    const d = this.pannerAt(x, z, 1.0, occ);
+    this.burst(d, { freq: 1200, type: 'lowpass', dur: 0.4, vol: 2.2 });
+    this.burst(d, { freq: 160, dur: 1.6, vol: 2.4 });
+    this.tone(d, { f0: 70, f1: 22, dur: 1.8, vol: 1.6 });
+    this.burst(this.verbIn, { freq: 400, type: 'lowpass', dur: 2.5, vol: 1.2 * near });
+    this.burst(d, { freq: 3500, type: 'highpass', dur: 0.06, vol: 2.6 }); // claquement de l'onde de choc
+    this.tone(d, { f0: 110, f1: 35, type: 'triangle', dur: 0.5, vol: 2.0, attack: 0.002 }); // coup dans la poitrine
+    // débris et éclats de verre qui retombent
+    for (let i = 0; i < 16; i++) this.burst(d, { freq: 1800 + Math.random() * 4500, q: 3, type: 'bandpass', dur: 0.03 + Math.random() * 0.05, vol: 0.12 + Math.random() * 0.25, at: 0.35 + Math.random() * 1.8 });
+  }
+  /** Coup de couteau tout proche (étouffé, à peine audible). */
+  stab(x, z, occ = 0) {
+    if (!this.ctx) return;
+    const d = this.pannerAt(x, z, 0.4, occ);
+    this.burst(d, { freq: 700, q: 1.2, type: 'bandpass', dur: 0.12, vol: 0.5 });
+    this.tone(d, { f0: 180, f1: 90, type: 'triangle', dur: 0.25, vol: 0.35 });
+  }
+  /** Acouphène après une explosion toute proche. */
+  ringing(k = 1) {
+    if (!this.ctx) return;
+    this.tone(this.master, { f0: 3900, f1: 3700, type: 'sine', dur: 3.2 * k + 0.8, vol: 0.035 * k, attack: 0.05 });
+  }
+  /** Petits bruits mécaniques : changement d'arme, goupille, clic du détonateur, bip du C4. */
+  weaponFoley(kind) {
+    if (!this.ctx) return;
+    const m = this.master;
+    if (kind === 'switch') { this.burst(m, { freq: 1400, q: 2, type: 'bandpass', dur: 0.08, vol: 0.25 }); this.burst(m, { freq: 2200, q: 3, type: 'bandpass', dur: 0.05, vol: 0.2, at: 0.12 }); }
+    else if (kind === 'pin') { this.tone(m, { f0: 2400, f1: 1800, type: 'triangle', dur: 0.12, vol: 0.12 }); this.burst(m, { freq: 3000, q: 4, type: 'bandpass', dur: 0.04, vol: 0.2, at: 0.05 }); }
+    else if (kind === 'clink') { this.tone(m, { f0: 3200, f1: 2600, type: 'triangle', dur: 0.15, vol: 0.1 }); }
+    else if (kind === 'beep') { this.tone(m, { f0: 1900, type: 'square', dur: 0.08, vol: 0.06 }); }
+    else if (kind === 'plant') { this.burst(m, { freq: 500, dur: 0.12, vol: 0.3 }); this.tone(m, { f0: 1900, type: 'square', dur: 0.06, vol: 0.06, at: 0.2 }); this.tone(m, { f0: 1900, type: 'square', dur: 0.06, vol: 0.06, at: 0.35 }); }
   }
   enemyHurt() {
     if (!this.ctx) return;

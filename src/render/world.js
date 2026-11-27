@@ -1,6 +1,8 @@
 // Construit la scène 3D à partir du Level (logique) et anime portes, armoires, clé, bouteilles.
 import * as THREE from 'three';
 import { makePistol } from './pistol.js';
+import { makeModel } from './gunModel.js';
+import { Fx } from './fx.js';
 import { CS, WALL_H } from '../sim/level.js';
 const RISE = WALL_H;
 import { wallTexture, floorTexture, ceilingTexture, woodTexture, glassTexture, muralTexture, exitSignTexture, stairLabelTexture, plaqueTexture } from './textures.js';
@@ -17,6 +19,7 @@ export class World {
     this.keyView = null;
     this.bottleViews = new Map();
     this.shared = null;
+    this.fx = new Fx(); // à ajouter à la scène à part (survit aux changements d'étage)
   }
 
   mats() {
@@ -24,7 +27,8 @@ export class World {
     const wood = woodTexture();
     const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o });
     this.shared = {
-      wall: new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 0.95, metalness: 0 }),
+      // relief : la texture sert aussi de carte de bosses (trous de la tôle, coulures, salissures accrochent la lampe)
+      wall: new THREE.MeshStandardMaterial({ map: wallTexture(), bumpMap: wallTexture(), bumpScale: 2.2, roughness: 0.9, metalness: 0 }),
       glassWall: new THREE.MeshBasicMaterial({ map: glassTexture(), color: 0x8d9bb8 }),
       wood: new THREE.MeshStandardMaterial({ map: wood, roughness: 0.8 }),
       darkWood: new THREE.MeshStandardMaterial({ color: 0x2e1f15, map: wood, roughness: 0.7 }),
@@ -46,21 +50,52 @@ export class World {
       sign: new THREE.MeshBasicMaterial({ map: exitSignTexture() }),
     };
     this.chairColors = [0xe0752c, 0x4faa4a, 0xd9d9d6, 0x3f6fb5].map((c) => std(c, { roughness: 0.7 }));
-    this.pillarColors = [0x2a9aa4, 0xe0752c, 0x7a52b0, 0x8a8f95].map((c) => std(c, { roughness: 0.6 }));
+    // poteaux peints (couleurs de l'école), ternis, peinture écaillée
+    const chips = wallTexture();
+    this.pillarColors = [0x2f7a80, 0xa8622e, 0x5f4b80, 0x75797e].map((c) => std(c, { roughness: 0.75, bumpMap: chips, bumpScale: 1.2 }));
     return this.shared;
+  }
+
+  /** Libère la géométrie, les matériaux et les textures de l'étage précédent (sauf les ressources partagées). */
+  disposeFloor() {
+    const keepMat = new Set([...Object.values(this.shared || {}), ...(this.tileMats || [])]);
+    const keepTex = new Set([this.haloTex]);
+    for (const m of keepMat) for (const k of ['map', 'emissiveMap']) if (m[k]) keepTex.add(m[k]);
+    const geos = new Set(), mats = new Set();
+    this.group.traverse((o) => {
+      if (o.geometry && !o.isSprite) geos.add(o.geometry); // la géométrie des sprites est partagée par three.js
+      if (o.material) for (const m of [].concat(o.material)) if (!keepMat.has(m)) mats.add(m);
+      if (o.isLight && o.shadow && o.shadow.map) o.shadow.map.dispose();
+    });
+    for (const g of geos) if (g !== this.bottleGeo) g.dispose();
+    for (const m of mats) {
+      for (const k of ['map', 'emissiveMap']) if (m[k] && !keepTex.has(m[k])) m[k].dispose();
+      m.dispose();
+    }
+    this.group.clear();
+  }
+
+  addItemView(it) {
+    const v = this.makeItem(it.kind);
+    v.add(this.makeHalo(it.kind));
+    v.position.set(it.x, 0.9, it.z);
+    this.group.add(v); this.itemViews.set(it.id, { v, it });
   }
 
   build(game) {
     const L = game.level, M = this.mats();
     const meta = (game.building.plan.floors[game.floor]) || {};
-    this.group.clear();
+    this.disposeFloor();
     this.doorViews.clear(); this.wardrobeViews.clear(); this.bottleViews.clear();
+    this.nadeViews = new Map(); this.chargeViews = new Map();
+    this.fx.setFloor(L, game.floor);
     this.tubes = []; this.pool = []; this.signPos = []; this.poolT = 99;
 
     // --- sol & plafond : une dalle par case (trémie sous les volées qui descendent, ouverture au-dessus de celles qui montent) ---
     if (!this.tileMats) this.tileMats = [
-      new THREE.MeshStandardMaterial({ map: floorTexture(1, 1), roughness: 0.55 }),
-      new THREE.MeshStandardMaterial({ map: ceilingTexture(1, 1), roughness: 1 }),
+      // lino ciré : reflets de la lampe et des néons (rugosité variable via la texture)
+      new THREE.MeshStandardMaterial({ map: floorTexture(1, 1), roughnessMap: floorTexture(1, 1), roughness: 0.55, metalness: 0.05, bumpMap: floorTexture(1, 1), bumpScale: 0.8 }),
+      new THREE.MeshStandardMaterial({ map: ceilingTexture(1, 1), bumpMap: ceilingTexture(1, 1), bumpScale: 1.5, roughness: 1 }),
     ];
     const flightKind = new Map();
     for (const fl of L.flights) for (const e of fl.cells) flightKind.set(`${e.c},${e.r}`, fl.up);
@@ -110,7 +145,8 @@ export class World {
     for (const w of L.wardrobes) this.addLocker(w);
     for (const fl of L.flights) this.addFlight(game, L, fl);
     for (const lb of meta.labels || []) {
-      const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.3), new THREE.MeshStandardMaterial({ map: plaqueTexture(lb.text), roughness: 0.6, emissive: 0xffffff, emissiveMap: plaqueTexture(lb.text), emissiveIntensity: 0.16 }));
+      const tex = plaqueTexture(lb.text);
+      const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.3), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.16 }));
       pl.position.set(lb.x, 1.95, lb.z); pl.rotation.y = lb.rot; this.group.add(pl);
     }
 
@@ -132,13 +168,7 @@ export class World {
 
     // --- objets à ramasser (clé, fusibles, clés USB, piles, bouteilles, trousses) + baie de brassage ---
     this.itemViews = new Map();
-    for (const it of game.items) {
-      if (it.floor !== game.floor) continue;
-      const v = this.makeItem(it.kind);
-      v.add(this.makeHalo(it.kind));
-      v.position.set(it.x, 0.9, it.z);
-      this.group.add(v); this.itemViews.set(it.id, { v, it });
-    }
+    for (const it of game.items) if (it.floor === game.floor) this.addItemView(it);
     this.itemLight = new THREE.PointLight(0xffd27a, 0, 5, 2); this.group.add(this.itemLight);
     this.panelView = null; this.leds = [];
     if (L.panel) this.addPanel(L.panel);
@@ -149,7 +179,7 @@ export class World {
     const tubeGeo = new THREE.BoxGeometry(1.3, 0.05, 0.14);
     for (const lp of L.lamps) {
       const v = rnd();
-      const mode = v < 0.2 ? 'on' : v < 0.38 ? 'flicker' : 'dead';
+      const mode = v < 0.12 ? 'on' : v < 0.3 ? 'flicker' : 'dead'; // école de nuit : la plupart des néons sont morts
       const mat = mode === 'dead' ? M.lampOff : M.lampOn.clone();
       const mesh = new THREE.Mesh(tubeGeo, mat);
       mesh.position.set(lp.x, WALL_H - 0.04, lp.z);
@@ -360,8 +390,8 @@ export class World {
       x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
       this.haloTex = new THREE.CanvasTexture(c);
     }
-    const col = { pistol: 0xffb04a, key: 0xffd27a, fuse: 0xff9a3a, usb: 0x4aa8ff, battery: 0x4aff7a, medkit: 0xff5a5a, ammo: 0xffc84a, bottle: 0xaad4ff }[kind] || 0xffffff;
-    const big = kind === 'pistol' || kind === 'key' || kind === 'fuse' || kind === 'usb';
+    const col = { pistol: 0xffb04a, shotgun: 0xffb04a, rifle: 0xffb04a, key: 0xffd27a, fuse: 0xff9a3a, usb: 0x4aa8ff, battery: 0x4aff7a, medkit: 0xff5a5a, ammo: 0xffc84a, shells: 0xff6a3a, rifleAmmo: 0xffc84a, grenade: 0xff4a2a, c4: 0xff4a2a, bottle: 0xaad4ff }[kind] || 0xffffff;
+    const big = ['pistol', 'shotgun', 'rifle', 'key', 'fuse', 'usb', 'grenade', 'c4'].includes(kind);
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.haloTex, color: col, transparent: true, opacity: big ? 0.9 : 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
     sp.scale.setScalar(big ? 1.5 : 0.8);
     return sp;
@@ -388,7 +418,21 @@ export class World {
       const n = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.03, 0.08, 8), this.shared.glass); n.position.y = 0.15; g.add(n);
       g.scale.setScalar(1.4);
     } else if (kind === 'pistol') {
-      const m = makePistol(); m.scale.setScalar(3.2); m.rotation.z = 0.35; g.add(m);
+      const m = makePistol(); m.scale.setScalar(2.4); m.rotation.z = 0.35; g.add(m);
+    } else if (kind === 'shotgun' || kind === 'rifle' || kind === 'grenade' || kind === 'c4') {
+      const m = makeModel(kind);
+      if (m) {
+        const sc = { shotgun: 0.85, rifle: 0.9, grenade: 2.2, c4: 1.6 }[kind];
+        m.scale.setScalar(sc);
+        if (kind === 'shotgun' || kind === 'rifle') { m.rotation.set(0, Math.PI / 2, 0.25); m.position.y = -0.1; }
+        g.add(m);
+      } else g.add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.08, 0.08), mat(0x333333)));
+    } else if (kind === 'shells' || kind === 'rifleAmmo') { // boîte de cartouches rouge / chargeurs
+      const red = kind === 'shells';
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.1), mat(red ? 0x8a2418 : 0x2e3a24, red ? 0x3a0a04 : 0x10180a)); g.add(b);
+      if (red) for (let i = 0; i < 4; i++) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.06, 8), mat(0xb02a1a)); c.position.set(-0.05 + i * 0.033, 0.07, 0); g.add(c); }
+      else for (let i = 0; i < 2; i++) { const m2 = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.07), mat(0x1c1c1c)); m2.position.set(-0.03 + i * 0.06, 0.08, 0); m2.rotation.z = 0.15; g.add(m2); }
+      g.scale.setScalar(1.6);
     } else if (kind === 'ammo') {
       const b = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.1), mat(0xb08a2e, 0x4a3708)); g.add(b);
       const t = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.015, 0.11), mat(0x333333)); t.position.y = 0.045; g.add(t);
@@ -435,9 +479,12 @@ export class World {
     {
       const p = game.me.pos;
       let best = null, bd = 7;
+      // objets lâchés par un coéquipier à terre : ils peuvent apparaître sur cet étage en cours de partie
+      for (const it of game.items) if (it.moved && !it.taken && it.floor === game.floor && !this.itemViews.has(it.id)) this.addItemView(it);
       for (const { v, it } of this.itemViews.values()) {
-        v.visible = !it.taken;
+        v.visible = !it.taken && it.floor === game.floor;
         if (!v.visible) continue;
+        v.position.x = it.x; v.position.z = it.z;
         v.rotation.y = time * 1.5 + it.id;
         v.position.y = 0.95 + Math.sin(time * 2 + it.id) * 0.05;
         const d = Math.hypot(it.x - p.x, it.z - p.z);
@@ -472,7 +519,7 @@ export class World {
       t.mat.emissiveIntensity = 2.2 * t.f;
     }
     for (const o of this.pool) {
-      const target = o.tube ? 15 * (o.tube.f ?? 1) : 0;
+      const target = o.tube ? 8 * (o.tube.f ?? 1) : 0;
       o.cur += (target - o.cur) * Math.min(1, dt * 12);
       o.l.intensity = o.cur;
     }
@@ -482,7 +529,8 @@ export class World {
       if (b.floor !== game.me.floor) return;
       let m = this.bottleViews.get(b);
       if (!m) {
-        const bm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.22, 8), this.shared.glass);
+        this.bottleGeo = this.bottleGeo || new THREE.CylinderGeometry(0.04, 0.05, 0.22, 8);
+        const bm = new THREE.Mesh(this.bottleGeo, this.shared.glass);
         this.group.add(bm); this.bottleViews.set(b, bm); m = bm;
       }
       live.add(b);
@@ -491,5 +539,46 @@ export class World {
       m.rotation.x = time * 12; m.rotation.z = time * 7;
     });
     for (const [b, m] of this.bottleViews) if (!live.has(b)) { this.group.remove(m); this.bottleViews.delete(b); }
+
+    // grenades : vol en cloche puis au sol (rebond), mèche qui grésille
+    const liveN = new Set();
+    for (const n of game.grenades) {
+      if (n.floor !== game.me.floor) continue;
+      let v = this.nadeViews.get(n.id);
+      if (!v) {
+        v = makeModel('grenade') || new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), new THREE.MeshStandardMaterial({ color: 0x3a4a2a }));
+        this.group.add(v); this.nadeViews.set(n.id, v);
+      }
+      liveN.add(n.id);
+      const t = Math.min(1, n.t / n.dur), hop = n.t > n.dur ? Math.max(0, Math.sin(Math.min(1, (n.t - n.dur) / 0.25) * Math.PI) * 0.12) : 0;
+      v.position.set(n.sx + (n.tx - n.sx) * t, 1.3 * (1 - t) + 4 * t * (1 - t) * 1.0 + 0.03 + hop, n.sz + (n.tz - n.sz) * t);
+      if (n.t < n.dur) { v.rotation.x = time * 14; v.rotation.z = time * 9; } else v.rotation.set(Math.PI / 2, 0, n.id);
+    }
+    for (const [id, v] of this.nadeViews) if (!liveN.has(id)) { this.group.remove(v); this.nadeViews.delete(id); }
+
+    // charges de C4 posées : posées au sol, une LED rouge qui clignote
+    const liveC = new Set();
+    for (const c of game.charges) {
+      if (c.floor !== game.me.floor) continue;
+      let v = this.chargeViews.get(c.id);
+      if (!v) {
+        v = new THREE.Group();
+        const m = makeModel('c4') || new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.05, 0.2), new THREE.MeshStandardMaterial({ color: 0xb8a77a }));
+        v.add(m);
+        const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff2020 }));
+        led.position.set(0, 0.06, 0); v.add(led); v.userData.led = led;
+        const glow = new THREE.PointLight(0xff2020, 0, 1.6, 2); glow.position.set(0, 0.12, 0); v.add(glow); v.userData.glow = glow;
+        v.rotation.y = c.id * 1.3;
+        this.group.add(v); this.chargeViews.set(c.id, v);
+      }
+      liveC.add(c.id);
+      v.position.set(c.x, 0.01, c.z);
+      const on = Math.sin(time * 6 + c.id) > 0.6;
+      v.userData.led.visible = on; v.userData.glow.intensity = on ? 0.6 : 0;
+    }
+    for (const [id, v] of this.chargeViews) if (!liveC.has(id)) { this.group.remove(v); this.chargeViews.delete(id); }
   }
+
+  /** Effet visuel d'une explosion sur l'étage affiché. */
+  explode(x, z, r) { this.fx.explode(x, z, r); }
 }

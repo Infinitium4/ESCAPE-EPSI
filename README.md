@@ -2,13 +2,13 @@
 
 Jouer : ouvrir `la-gardienne.html` (double-clic) — ou, depuis le projet : `npm install && npm run dev`.
 
-Commandes : WASD déplacement · Maj courir · C accroupi · E interagir · F lampe · G lancer une bouteille · F3 debug · Échap pause.
+Commandes : WASD déplacement · Maj courir · C accroupi · E interagir · Espace retenir son souffle (casier) · F lampe · G lancer une bouteille · F3 debug · Échap pause.
 
 Architecture
 - `src/sim/` : logique pure, testable sans navigateur (niveau ASCII, A*, vue/ouïe, IA de l'ennemie, cachettes, progression)
 - `src/render/` : Three.js (scène, textures procédurales, ennemie), audio WebAudio procédural
 - `src/main.js` : boucle, entrées, HUD
-- `test/` : `npm test` (13 tests : anti-softlock, IA, sons, cachettes, parcours complet)
+- `test/` : `npm test` (anti-softlock, IA, sons, cachettes, coop, parcours complet)
 
 Équilibrage : tout est dans `src/sim/config.js`. Le niveau se modifie dans `src/sim/level.js` (carte ASCII).
 
@@ -34,9 +34,67 @@ Le serveur fait tourner l'ennemie, les objets et les quêtes ; les clients envoi
 **Quêtes** : 3 fusibles (étages) → baie de brassage du hall (le bruit attire l'ennemie) → clé de l'entrée → porte → sortie.
 Optionnel : 3 clés USB (BDE, Mydil, Studio TV) → +2 piles et une trousse pour chacun.
 **Objets** : fusible, clé USB, pile (R, la lampe dure ~200 s), bouteille (G), trousse de secours (te sauve une fois + elle est sonnée).
-**Coop** : attrapé sans trousse = à terre ; un ami te relève en maintenant E 3 s. Tous à terre = perdu ; au moins un dehors à la fin = gagné.
+**Coop** : attrapé sans trousse = à terre (tu lâches la clé et tes fusibles, un ami peut les ramasser) ; un ami te relève en maintenant E 3 s. Un joueur qui se déconnecte reste à terre. Tous à terre = perdu ; au moins un dehors à la fin = gagné.
 **Son** : réverbération de couloir, murs/étages qui étouffent les sons (pas au plafond, portes lointaines), nappe de tension, bruits d'ambiance aléatoires, sons d'objets.
 
-**Pistolet** : à trouver dans l'école (+ boîtes de munitions). Clic gauche = tir. Touchée, la Gardienne est étourdie ~3,5 s (pas tuée, et plus de tir en rafale pendant ~9 s) puis fonce sur toi : le coup s'entend de très loin. Tirer sur un ami le met à terre.
+**Armes** (à trouver dans l'école, munitions à part) — la Gardienne n'est jamais tuée, seulement étourdie, puis immunisée quelques secondes ; chaque tir s'entend de très loin et touche aussi tes amis.
+| Touche | Arme | Effet |
+|---|---|---|
+| 1 | Pistolet | ~3,5 s d'étourdissement |
+| 2 | Fusil à pompe | 8 plombs, courte portée, jusqu'à ~5,5 s ; très bruyant ; pompe entre deux tirs |
+| 3 | M4 | automatique (maintenir le clic) ; plusieurs balles de suite pour l'étourdir |
+| 4 | Grenade | lancée, explose ~2 s après : ~7 s dans le souffle ; met à terre les amis trop proches (un casier protège) |
+| 5 | C4 | clic = poser, re-clic = faire sauter à distance (piège + bouteille) |
+
+Molette = arme suivante. Les explosions ouvrent les portes proches.
+
+**Skin** : dans le menu coop, couleur du haut / du bas / de peau et couvre-chef (casquette, bonnet, capuche, masque). Gardé dans le navigateur, visible par les autres.
+
+**Mode imposteur** (case à cocher dans le salon, 3 joueurs minimum) : le serveur tire au sort un imposteur ; chacun ne connaît que son propre rôle (une petite ligne grise en bas de l'écran, même aspect pour tous).
+Chacun se réveille **seul, ailleurs dans l'école** (étages différents, loin des autres et d'elle). Tout le monde peut ramasser des armes et tirer sur tout le monde.
+- **Survivants** : chacun pour soi — tu gagnes si **tu** sors vivant.
+- **Imposteur** : il doit empêcher tout le monde de sortir. La Gardienne l'ignore (ça peut le trahir), il ne peut pas passer la porte.
+  `V` = coup de couteau de près, devant soi (30 s de recharge) : un joueur debout tombe à terre (relevable) ; un joueur déjà à terre est **achevé** (plus relevable).
+  Aucune information réseau ne révèle le tueur ; l'imposteur est révélé à la fin. Les survivants peuvent l'abattre (tir ami).
+
+## Héberger sur une VM
+
+Ressources suffisantes : **1 vCPU, 512 Mo de RAM** (une partie à 4 ≈ 5 % CPU, ~40 Mo RAM, ~20 Ko/s par joueur).
+Le serveur sert la page compressée (5,6 Mo → 2,1 Mo en brotli, revalidation 304 ensuite), compresse les WebSockets,
+coupe les connexions mortes (ping 15 s), limite le débit de messages par client et s'arrête proprement (SIGTERM).
+
+**Avec Docker (recommandé)** — sur la VM (Debian/Ubuntu) :
+```
+curl -fsSL https://get.docker.com | sh               # une seule fois
+git clone <ton-dépôt> la-gardienne && cd la-gardienne   # ou scp -r du dossier
+cp deploy/.env.example .env                            # puis remplir si besoin
+docker compose up -d --build                           # → http://IP_DE_LA_VM:3000
+```
+Le build de l'image lance les tests et construit la page ; l'image finale ne contient que Node, `ws`, `server/` et `src/sim/`, et tourne sans root.
+
+**HTTPS avec un nom de domaine** (enregistrement DNS A → IP de la VM, ports 80/443 ouverts) :
+```
+echo "DOMAIN=jeu.exemple.fr" >> .env
+docker compose --profile https up -d --build           # → https://jeu.exemple.fr (certificat Let's Encrypt automatique)
+```
+Le jeu se connecte tout seul en `wss://` quand la page est servie en HTTPS.
+
+**Salon privé** : `ACCESS_CODE=monsecret` dans `.env` ; les joueurs ouvrent `https://jeu.exemple.fr/?code=monsecret`.
+
+**Pare-feu** : ouvrir 3000/tcp (sans domaine) ou 80+443/tcp (avec Caddy), par ex. `sudo ufw allow 3000/tcp`, et la règle équivalente chez l'hébergeur.
+
+**Mise à jour** : `git pull && docker compose up -d --build`. **Journaux** : `docker compose logs -f game`. **État** : `curl localhost:3000/health`.
+
+**Sans Docker** : Node ≥ 20, `npm ci && npm run build`, puis le service systemd fourni (`deploy/la-gardienne.service`, instructions en tête du fichier).
+
+## Mécaniques d'infiltration
+- **Souffle** : dans un casier, maintiens Espace pour retenir ton souffle (~6 s). Si elle ouvre le casier sans t'avoir vu entrer, elle ne te trouve pas. Si tu respires alors qu'elle passe tout près, elle t'entend et vient ouvrir. Tenir trop longtemps = tu reprends ton souffle bruyamment.
+- **Lampe** : un faisceau braqué sur elle la rend méfiante jusqu'à ~22 m, même de dos. Elle se retourne vers la lumière.
+- **Portes** : elle perd ~0,7 s à chaque porte fermée. Ferme derrière toi pendant une poursuite.
+- **Tension** : courant rétabli, clé trouvée, porte ouverte : à chaque étape elle court plus vite et entend mieux. Quand la porte s'ouvre, elle fonce vers le hall.
 
 Tests : `npm test` (sim + réseau à 2 clients).
+
+## Crédits
+- Modèle 3D du pistolet : « cc0 glock » par vladqc, licence CC0 — https://vladqc.itch.io/glock
+- M4A1, fusil à pompe, grenade, C4 : « Free CC0 Guns & Explosives Pack » par 3dmodelscc0, licence CC0 — https://3dmodelscc0.itch.io/free-cc0-guns-explosives-pack (convertis FBX → GLB, textures réduites)

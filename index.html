@@ -10,6 +10,7 @@
   html, body { margin:0; height:100%; background:#000; overflow:hidden; font-family: Georgia, 'Times New Roman', serif; color:var(--txt); user-select:none; }
   canvas#game { position:fixed; inset:0; width:100%; height:100%; display:block; }
   .layer { position:fixed; inset:0; pointer-events:none; }
+  body.post #vignette, body.post #grain { display:none; }
   #vignette { background: radial-gradient(ellipse at center, rgba(0,0,0,0) 38%, rgba(0,0,0,.78) 100%); }
   #grain { opacity:.09; mix-blend-mode:overlay; background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); animation: grain .5s steps(4) infinite; }
   @keyframes grain { 0%{transform:translate(0,0)} 25%{transform:translate(-3%,2%)} 50%{transform:translate(2%,-3%)} 75%{transform:translate(-2%,-1%)} 100%{transform:translate(0,0)} }
@@ -87,6 +88,30 @@
   #reviveBar { width:220px; height:6px; background:rgba(255,255,255,.2); margin-top:12px; border-radius:3px; overflow:hidden; } #reviveBar i { display:block; height:100%; width:0; background:#e8c46a; }
   #banner { position:absolute; left:50%; top:16%; transform:translateX(-50%); font-size:22px; letter-spacing:.14em; text-transform:uppercase; text-align:center; opacity:0; transition:opacity .5s; color:var(--gold); text-shadow:0 2px 10px #000; }
   #banner.on { opacity:1; }
+  /* rôle : une ligne discrète, même aspect pour tout le monde (rien ne se voit de loin sur l'écran) */
+  #role { position:absolute; left:50%; bottom:88px; transform:translateX(-50%); font-size:12px; letter-spacing:.06em; color:var(--dim); opacity:0; transition:opacity 1.2s; pointer-events:none; white-space:nowrap; text-shadow:0 1px 3px #000; }
+  #role.on { opacity:.75; }
+  #impHud { position:absolute; left:20px; bottom:122px; font-size:12px; letter-spacing:.05em; color:var(--dim); display:none; opacity:.7; text-shadow:0 1px 3px #000; }
+  #impHud.ready { opacity:1; } #impHud.on { display:block; }
+  .skin { display:flex; gap:14px; align-items:center; justify-content:center; flex-wrap:wrap; }
+  .skin canvas { width:64px; height:96px; }
+  .skin .opts { display:flex; flex-direction:column; gap:5px; font-size:12px; }
+  .skin .sw { display:flex; gap:4px; align-items:center; }
+  .skin .sw button { width:18px; height:18px; border:1px solid #4a4036; border-radius:3px; padding:0; cursor:pointer; }
+  .skin .sw button.on { outline:2px solid var(--gold); outline-offset:1px; }
+  .skin select { background:#15120f; color:var(--txt); border:1px solid #4a4036; font:inherit; font-size:12px; }
+  #lobbyList i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:8px; vertical-align:middle; }
+  #team .dead { color:#7a1f1a; text-decoration:line-through; }
+  #lobby label { font-size:14px; }
+  #weapons { position:absolute; right:20px; bottom:58px; display:flex; flex-direction:column; align-items:flex-end; gap:3px; font-size:12px; letter-spacing:.06em; color:var(--dim); }
+  #weapons span.cur { color:var(--gold); }
+  #gunName { margin-right:6px; font-size:12px; opacity:.85; }
+  #breathHint { position:absolute; left:50%; bottom:64px; transform:translateX(-50%); z-index:2; font-size:13px; letter-spacing:.08em; color:#cfc6b4; text-align:center; text-shadow:0 1px 6px #000; }
+  #breathHint b { color:var(--gold); margin-right:6px; }
+  #breath { width:180px; height:4px; margin:8px auto 0; background:rgba(255,255,255,.15); border-radius:2px; overflow:hidden; }
+  #breath i { display:block; height:100%; width:100%; background:#9fc4e0; transition:background .2s; }
+  #breathHint.hold #breath i { background:#e0d39f; }
+  #breathHint.low #breath i { background:#c25a4d; }
 </style>
 </head>
 <body>
@@ -94,7 +119,7 @@
 <div class="layer" id="vignette"></div>
 <div class="layer" id="grain"></div>
 <div class="layer" id="redflash"></div>
-<div class="layer" id="hideview"></div>
+<div class="layer" id="hideview"><div id="breathHint"><b>Espace</b> retenir ton souffle<div id="breath"><i id="breathBar"></i></div></div></div>
 <div class="layer" id="fade"></div>
 
 <div class="layer" id="hud">
@@ -108,11 +133,14 @@
   <div id="banner"></div>
   <div id="battery"><span>Lampe</span><div><i id="batteryBar"></i></div></div>
   <div id="aware">Elle t'a repéré<div><i id="awareBar"></i></div></div>
-  <div id="inv"><div class="slot" id="slotKey"><i>🗝</i><span>Clé</span></div><div class="slot has" id="slotBottle"><i>🍾</i><span id="bottleCount">2</span><span style="opacity:.6">[G]</span></div><div class="slot" id="slotFuse"><i>🔌</i><span id="fuseCount">0</span></div><div class="slot has" id="slotBat"><i>🔋</i><span id="batCount">1</span><span style="opacity:.6">[R]</span></div><div class="slot" id="slotMed"><i>🩹</i><span id="medCount">0</span></div><div class="slot" id="slotGun" style="display:none"><i>🔫</i><span id="ammoCount">0</span><span style="opacity:.6">[clic]</span></div></div>
+  <div id="inv"><div class="slot" id="slotKey"><i>🗝</i><span>Clé</span></div><div class="slot has" id="slotBottle"><i>🍾</i><span id="bottleCount">2</span><span style="opacity:.6">[G]</span></div><div class="slot" id="slotFuse"><i>🔌</i><span id="fuseCount">0</span></div><div class="slot has" id="slotBat"><i>🔋</i><span id="batCount">1</span><span style="opacity:.6">[R]</span></div><div class="slot" id="slotMed"><i>🩹</i><span id="medCount">0</span></div><div class="slot" id="slotGun" style="display:none"><i>🔫</i><span id="gunName"></span><span id="ammoCount">0</span><span style="opacity:.6">[clic]</span></div></div>
   <div id="stamina"><div id="staminaBar"></div></div>
+  <div id="weapons"></div>
   <div id="noise">Bruit<div class="bars" id="noiseBars"></div></div>
   <div id="debug"></div>
-  <div id="downed"><div>À TERRE</div><small>Un coéquipier peut te relever (il maintient E près de toi).</small><div id="reviveBar"><i id="reviveFill"></i></div></div>
+  <div id="impHud"></div>
+  <div id="role"></div>
+  <div id="downed"><div id="downedTitle">À TERRE</div><small id="downedText">Un coéquipier peut te relever (il maintient E près de toi).</small><div id="reviveBar"><i id="reviveFill"></i></div></div>
 </div>
 
 <div class="screen show" id="start">
@@ -123,10 +151,12 @@
     <b>Maj</b><span>courir (bruyant, endurance limitée)</span>
     <b>Ctrl / C</b><span>s'accroupir (silencieux)</span>
     <b>E</b><span>interagir / ramasser (maintenir pour relever un ami)</span>
-    <b>F</b><span>lampe torche</span>
+    <b>Espace</b><span>retenir ton souffle (dans un casier) — elle ne te trouve pas si elle ne t'a pas vu entrer</span>
+    <b>F</b><span>lampe torche (éteins-la : elle repère ton faisceau de loin)</span>
     <b>G</b><span>lancer une bouteille (diversion)</span>
     <b>R</b><span>changer la pile de la lampe</span>
-    <b>Clic gauche</b><span>tirer (pistolet à trouver) — étourdit la Gardienne… et touche aussi tes amis</span>
+    <b>Clic gauche</b><span>tirer / lancer / poser — les armes étourdissent la Gardienne… et touchent aussi tes amis</span>
+    <b>1-5 / molette</b><span>pistolet, fusil à pompe, M4 (maintenir), grenade, C4 (poser puis déclencher)</span>
     <b>Tab</b><span>carnet de quêtes</span>
     <b>Échap</b><span>pause</span>
   </div>
@@ -141,6 +171,7 @@
   <div class="coop">
     <div style="letter-spacing:.2em;font-size:13px;text-transform:uppercase">Coop 2 – 4 joueurs</div>
     <div class="row"><input id="netName" maxlength="16" placeholder="Ton prénom" /><input id="netUrl" placeholder="adresse du serveur (ex: 192.168.1.20:3000)" /></div>
+    <div class="skin"><canvas id="skinPrev" width="64" height="96"></canvas><div class="opts" id="skinOpts"></div></div>
     <button class="btn small" id="netBtn">Rejoindre / créer un salon</button>
     <div class="tiny" id="netErr" style="color:#d4382c;margin:0"></div>
   </div>
@@ -151,6 +182,7 @@
   <h2>Salon coop</h2>
   <p id="lobbyInfo">En attente des autres élèves…</p>
   <ul id="lobbyList"></ul>
+  <label id="impRow" style="display:none"><input type="checkbox" id="optImp" /> Mode imposteur — un joueur secret doit empêcher les autres de sortir (3 joueurs min.)</label>
   <button class="btn" id="launchBtn">Lancer la partie</button>
   <button class="btn small" id="leaveBtn">Quitter</button>
 </div>
@@ -162,15 +194,15 @@
 </div>
 
 <div class="screen" id="dead">
-  <h2>Elle t'a trouvé</h2>
+  <h2 id="deadTitle">Elle t'a trouvé</h2>
   <p id="deadText">Cache-toi hors de sa vue, joue avec le bruit, ferme les portes derrière toi.</p>
   <button class="btn" id="retryBtn">Recommencer</button>
   <p class="tiny">ou appuie sur R</p>
 </div>
 
 <div class="screen" id="won">
-  <h2>Dehors.</h2>
-  <p>L'air froid de la nuit. Tu as échappé à La Gardienne. <span id="wonTime"></span></p>
+  <h2 id="wonTitle">Dehors.</h2>
+  <p><span id="wonText">L'air froid de la nuit. Tu as échappé à La Gardienne.</span> <span id="wonTime"></span></p>
   <button class="btn" id="againBtn">Rejouer</button>
 </div>
 

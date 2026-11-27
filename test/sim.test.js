@@ -407,3 +407,299 @@ test('pistolet : étourdit l’ennemie, ne tire pas à travers un mur, met un co
   g.shoot(a);
   assert.equal(b.down, false);
 });
+
+test('coop : un joueur à terre lâche la clé et ses fusibles, un coéquipier peut les ramasser', () => {
+  const g = new Game({ rng: mulberry32(9), players: 2 });
+  g.enemy.update = () => {};
+  const [a, b] = g.players;
+  const fuse = g.items.find((x) => x.kind === 'fuse');
+  g.pickItem(b, g.key); g.pickItem(b, fuse);
+  assert.equal(b.hasKey, true); assert.equal(b.inv.fuses, 1);
+  b.floor = a.floor; b.pos.x = a.pos.x + 1.5; b.pos.z = a.pos.z;
+  g.downPlayer(b);
+  assert.equal(b.hasKey, false); assert.equal(b.inv.fuses, 0);
+  assert.equal(g.key.taken, false); assert.equal(g.key.floor, b.floor);
+  assert.equal(fuse.taken, false);
+  g.pickItem(a, g.key);
+  assert.equal(a.hasKey, true);
+});
+
+test('coop : un joueur déconnecté ne peut pas être relevé', () => {
+  const g = new Game({ rng: mulberry32(10), players: 2 });
+  g.enemy.update = () => {};
+  const [a, b] = g.players;
+  b.pos.x = a.pos.x + 1; b.pos.z = a.pos.z;
+  g.removePlayer(b);
+  assert.equal(b.down, true); assert.equal(b.gone, true);
+  a.yaw = Math.atan2(-(b.pos.x - a.pos.x), 0);
+  assert.notEqual(g.findInteractable(a)?.kind, 'revive');
+  for (let i = 0; i < 60 * 4; i++) { a.holdE = true; g.tick(dt); }
+  assert.equal(b.down, true);
+  assert.equal(g.state, 'playing');
+});
+
+test('coop : deux joueurs ne se cachent pas dans le même casier ; la jauge de bruit est personnelle', () => {
+  const g = new Game({ rng: mulberry32(11), players: 2 });
+  g.enemy.update = () => {};
+  const [a, b] = g.players;
+  const w = g.levelOf(a).wardrobes[0];
+  b.floor = a.floor; b.hidden = w;
+  a.pos.x = w.frontPos.x; a.pos.z = w.frontPos.z; a.yaw = Math.atan2(-(w.x - a.pos.x), -(w.z - a.pos.z));
+  assert.notEqual(g.findInteractable(a)?.kind, 'wardrobe');
+  a.noise = b.noise = 0;
+  g.emitSound({ x: a.pos.x, z: a.pos.z, radius: 8, type: 'door', source: 'player', floor: a.floor, pid: a.id });
+  assert.ok(a.noise > 0); assert.equal(b.noise, 0);
+  g.emitSound({ x: a.pos.x, z: a.pos.z, radius: 17, type: 'distraction', source: 'world', floor: a.floor });
+  assert.equal(b.noise, 0);
+});
+
+test('souffle : retenu quand elle ouvre (sans l’avoir vu entrer) = sauf ; sinon elle te trouve', () => {
+  for (const hold of [true, false]) {
+    const g = new Game({ rng: mulberry32(12), plan: LEGACY });
+    const w = g.level.wardrobes.find((x) => x.id === 'w1,6');
+    g.player.hidden = w; g.player.pos.x = w.hidePos.x; g.player.pos.z = w.hidePos.z;
+    const e = g.enemy;
+    e.pos.x = w.exitPos.x; e.pos.z = w.exitPos.z; e.path = [];
+    e.hideTarget = w; e.openT = 0; e.sawHide = false; e.state = S.CHECK_HIDING;
+    run(g, 2, { ...idle, breath: hold });
+    assert.equal(g.state, hold ? 'playing' : 'dead', hold ? 'souffle retenu : pas trouvé' : 'respire : trouvé');
+  }
+});
+
+test('souffle : trop longtemps retenu → on reprend son souffle bruyamment', () => {
+  const g = new Game({ rng: mulberry32(13), plan: LEGACY });
+  g.enemy.update = () => {};
+  g.player.hidden = g.level.wardrobes[0];
+  const evs = [];
+  for (let i = 0; i < 60 * (CFG.breath.max + 1); i++) { g.update(dt, { ...idle, breath: true }); evs.push(...g.events); g.events.length = 0; }
+  assert.ok(evs.some((e) => e.type === 'gasp'));
+  assert.ok(evs.some((e) => e.type === 'sound' && e.soundType === 'breath'));
+});
+
+test('lampe : un faisceau braqué sur elle la rend méfiante, même si elle regarde ailleurs', () => {
+  const g = new Game({ rng: mulberry32(5), plan: LEGACY });
+  const e = g.enemy;
+  place(g.player, 11, 4); place(e, 11, 9);
+  assert.ok(g.level.los(g.player.pos.x, g.player.pos.z, e.pos.x, e.pos.z), 'ligne dégagée');
+  g.player.yaw = faceTo(g.player.pos, e.pos);
+  e.yaw = faceTo(e.pos, g.player.pos) + Math.PI; // dos tourné
+  e.state = S.PATROL; e.path = []; e.waitT = 99; e.nextPatrol = () => {};
+  g.player.flashlight = true;
+  run(g, 0.15);
+  assert.equal(e.seeing, false, 'dos tourné : elle ne te voit pas');
+  assert.equal(e.lit, g.player, 'mais elle repère le faisceau');
+  assert.equal(e.state, S.SUSPICIOUS);
+  run(g, 1);
+  assert.equal(e.seeing, true, 'elle s’est retournée vers la lumière');
+  // lampe éteinte : rien ne la trahit
+  const g2 = new Game({ rng: mulberry32(5), plan: LEGACY });
+  place(g2.player, 11, 4); place(g2.enemy, 11, 9);
+  g2.player.yaw = faceTo(g2.player.pos, g2.enemy.pos); g2.enemy.yaw = faceTo(g2.enemy.pos, g2.player.pos) + Math.PI;
+  g2.enemy.state = S.PATROL; g2.enemy.path = []; g2.enemy.waitT = 99; g2.enemy.nextPatrol = () => {};
+  g2.player.flashlight = false;
+  run(g2, 1);
+  assert.equal(g2.enemy.lit, null);
+  assert.equal(g2.enemy.state, S.PATROL);
+});
+
+test('portes : elle perd du temps à ouvrir une porte fermée', () => {
+  const g = new Game({ rng: mulberry32(2), plan: LEGACY });
+  const L = g.level, d = L.doorAt(8, 3), e = g.enemy;
+  d.open = false;
+  e.pos.x = d.x - 1.2; e.pos.z = d.z;
+  e.openDoorsAhead(Math.sign(d.x - e.pos.x) || 1, 0);
+  assert.equal(d.open, true);
+  assert.ok(e.doorT > 0);
+  const x0 = e.pos.x;
+  e.path = [{ x: e.pos.x + 3, z: e.pos.z }];
+  e.follow(0.1, 3);
+  assert.equal(e.pos.x, x0, 'immobile pendant qu’elle ouvre');
+});
+
+test('tension : chaque étape la rend plus dangereuse', () => {
+  const g = new Game({ rng: mulberry32(14), players: 2 });
+  g.enemy.update = () => {};
+  const base = g.enemy.mul('chase');
+  g.pickItem(g.players[0], g.key);
+  assert.equal(g.rage, 1);
+  assert.ok(g.enemy.mul('chase') > base && g.enemy.mul('hearing') > g.diff.hearing);
+  assert.ok(g.events.some((e) => e.type === 'rage'));
+});
+
+// ---------- arsenal ----------
+const armedPair = (seed) => {
+  const g = new Game({ rng: mulberry32(seed), players: 2 });
+  const [a, b] = g.players, L = g.levels[0];
+  a.floor = 0; b.floor = 3; b.pos.x = 1e3; g.enemy.floor = 0;
+  a.pos.x = L.cx(12); a.pos.z = L.cz(27); a.yaw = Math.PI / 2; // regarde vers -x dans le couloir du hall
+  g.enemy.pos.x = a.pos.x - 5; g.enemy.pos.z = a.pos.z;
+  return { g, a, b, L };
+};
+
+test('armes : on ramasse, on change d’arme, chaque arme utilise ses munitions', () => {
+  const was = CFG.startArsenal; CFG.startArsenal = false;
+  const g = new Game({ rng: mulberry32(20), players: 1 });
+  CFG.startArsenal = was;
+  const p = g.me;
+  const sg = g.items.find((i) => i.kind === 'shotgun'), rf = g.items.find((i) => i.kind === 'rifle');
+  assert.ok(sg && rf, 'fusil à pompe et M4 présents dans l’école');
+  assert.notEqual(sg.floor, g.building.exitFloor);
+  g.pickItem(p, sg);
+  assert.equal(p.weapon, 'shotgun'); assert.equal(p.inv.shells, CFG.weapons.shotgun.pack);
+  g.pickItem(p, rf);
+  assert.equal(p.weapon, 'rifle');
+  assert.equal(g.switchWeapon(p, 'pistol'), false, 'pas de pistolet ramassé');
+  assert.equal(g.switchWeapon(p, 'shotgun'), true);
+  assert.equal(p.weapon, 'shotgun');
+});
+
+test('fusil à pompe : la gerbe étourdit longtemps de près ; plombs comptés', () => {
+  const { g, a } = armedPair(21);
+  a.hasShotgun = true; a.inv.shells = 4; a.weapon = 'shotgun';
+  g.enemy.pos.x = a.pos.x - 3;
+  assert.equal(g.shoot(a), true);
+  assert.equal(a.inv.shells, 3);
+  assert.ok(g.enemy.stunT > 3, `étourdie ${g.enemy.stunT}`);
+  const shot = g.events.find((e) => e.type === 'shot');
+  assert.equal(shot.imp.length, CFG.weapons.shotgun.pellets);
+  assert.equal(g.shoot(a), false, 'la pompe : cadence lente');
+});
+
+test('M4 : une balle ne suffit pas, une rafale l’étourdit', () => {
+  const { g, a } = armedPair(22);
+  a.hasRifle = true; a.inv.rifle = 30; a.weapon = 'rifle';
+  g.shoot(a);
+  assert.equal(g.enemy.stunT, 0, 'une balle : pas encore');
+  for (let i = 0; i < 6 && g.enemy.stunT === 0; i++) { g.t += CFG.weapons.rifle.cooldown + 0.001; g.shoot(a); }
+  assert.ok(g.enemy.stunT > 0, 'la rafale la sonne');
+});
+
+test('grenade : vole, explose à la fin de la mèche, sonne l’ennemie et met à terre un ami trop proche', () => {
+  const { g, a, b } = armedPair(23);
+  g.enemy.update = function () { if (this.stunT > 0) this.stunT -= 1 / 60; };
+  a.inv.grenades = 1; a.weapon = 'grenade';
+  b.floor = 0; // l'ami est là où la grenade va tomber
+  assert.equal(g.shoot(a), true);
+  const nade = g.grenades[0];
+  b.pos.x = nade.tx; b.pos.z = nade.tz + 0.5;
+  g.enemy.pos.x = nade.tx - 2; g.enemy.pos.z = nade.tz;
+  assert.equal(a.inv.grenades, 0);
+  assert.equal(a.weapon, null, 'plus rien en main');
+  for (let i = 0; i < 60 * 3; i++) g.tick(1 / 60);
+  assert.equal(g.grenades.length, 0);
+  const evs = g.events.map((e) => e.type);
+  assert.ok(evs.includes('grenadeLand') && evs.includes('explosion'));
+  assert.ok(g.enemy.stunT > 3, 'sonnée par le souffle');
+  assert.equal(b.down, true, 'l’ami trop proche est à terre');
+});
+
+test('C4 : se pose, saute à distance, un casier protège du souffle', () => {
+  const { g, a, b, L } = armedPair(24);
+  a.inv.c4 = 1; a.weapon = 'c4';
+  assert.equal(g.shoot(a), true);
+  assert.ok(a.charge); assert.equal(g.charges.length, 1);
+  assert.equal(a.inv.c4, 0); assert.equal(a.weapon, 'c4', 'on garde le détonateur en main');
+  const c = a.charge;
+  b.floor = 0; b.pos.x = c.x + 0.5; b.pos.z = c.z; b.hidden = L.wardrobes[0]; // caché : protégé
+  g.enemy.pos.x = c.x + 1; g.enemy.pos.z = c.z;
+  a.pos.x = L.cx(3); a.pos.z = L.cz(27); // loin
+  g.t += 1;
+  assert.equal(g.shoot(a), true, 'déclenchement à distance');
+  assert.equal(g.charges.length, 0); assert.equal(a.charge, null);
+  assert.ok(g.enemy.stunT >= CFG.weapons.c4.stun * 0.6);
+  assert.equal(b.down, false);
+  assert.ok(g.events.some((e) => e.type === 'explosion'));
+});
+
+test('arsenal au départ : toutes les armes sont posées autour du joueur', () => {
+  const was = CFG.startArsenal; CFG.startArsenal = true;
+  const g = new Game({ rng: mulberry32(25), players: 1 });
+  CFG.startArsenal = was;
+  const p = g.me;
+  for (const k of ['shotgun', 'rifle', 'grenade', 'c4', 'shells', 'rifleAmmo']) {
+    const it = g.items.find((i) => i.kind === k);
+    assert.ok(it, k);
+    assert.equal(it.floor, p.floor, k);
+    assert.ok(Math.hypot(it.x - p.pos.x, it.z - p.pos.z) < 16, `${k} près du départ`);
+  }
+});
+
+test('tir en coop : le serveur tire depuis la position et l\'angle envoyés avec le tir', () => {
+  const g = new Game({ rng: mulberry32(31), players: 2, mode: 'host' });
+  const p = g.players[1];
+  p.hasGun = true; p.inv.ammo = 5; p.weapon = 'pistol';
+  const x = p.pos.x, z = p.pos.z;
+  g.applyAim(p, { x: x + 0.6, z, yaw: 1.2 });
+  assert.equal(p.pos.x, x + 0.6); assert.equal(p.yaw, 1.2);
+  g.applyAim(p, { x: x + 40, z, yaw: 0 }); // écart absurde : ignoré
+  assert.equal(p.pos.x, x + 0.6);
+  assert.equal(g.shoot(p, 0.3), true);
+  const ev = g.events.find((e) => e.type === 'shot');
+  assert.equal(ev.sx, x + 0.6); assert.equal(ev.pt, 0.3);
+});
+
+function impostorGame(seed = 32) {
+  const g = new Game({ rng: mulberry32(seed), players: 3, mode: 'host', impostor: 2 });
+  const [a, b, imp] = g.players;
+  g.enemy.floor = (g.players[0].floor + 1) % g.levels.length; // hors de l'étage
+  return { g, a, b, imp };
+}
+
+test('imposteur : la Gardienne l\'ignore, il ne peut pas sortir', () => {
+  const { g, a, imp } = impostorGame();
+  assert.equal(imp.impostor, true); assert.equal(g.survivors.length, 2);
+  g.enemy.floor = imp.floor;
+  assert.ok(!g.enemy.candidates.includes(imp));
+  assert.ok(g.enemy.candidates.includes(a));
+  g.enemy.capture(imp);
+  assert.equal(imp.down, false, 'elle ne l\'attrape jamais');
+});
+
+test('imposteur : poignarder met à terre, achever est définitif, recharge 30 s', () => {
+  const { g, a, b, imp } = impostorGame();
+  a.inv.medkits = 0;
+  imp.pos.x = a.pos.x; imp.pos.z = a.pos.z + 1; imp.yaw = 0; // a est juste devant (-z)
+  b.pos.x = a.pos.x + 6;
+  assert.equal(g.stab(a), false, 'un survivant n\'a pas de couteau');
+  assert.equal(g.stab(imp), true);
+  assert.equal(a.down, true); assert.equal(a.dead, undefined);
+  const ev = g.events.filter((e) => e.type === 'stab' || e.type === 'sound');
+  assert.ok(ev.every((e) => e.pid !== imp.id), 'aucun événement ne trahit le tueur');
+  assert.equal(g.stab(imp), false, 'recharge');
+  g.t += CFG.impostor.stabCooldown + 0.1;
+  assert.equal(g.stab(imp), true);
+  assert.equal(a.dead, true);
+  // un joueur achevé ne se relève plus
+  b.pos.x = a.pos.x; b.pos.z = a.pos.z; b.holdE = true;
+  g.updateRevive(CFG.revive.time + 1);
+  assert.equal(a.down, true);
+});
+
+test('imposteur : un survivant dehors suffit ; tous à terre = victoire de l\'imposteur', () => {
+  let { g, a, b } = impostorGame(33);
+  a.escaped = true; b.down = true;
+  g.updateEndConditions();
+  assert.equal(g.state, 'won');
+  assert.equal(g.events.find((e) => e.type === 'win').winner, 'survivors');
+  ({ g, a, b } = impostorGame(34));
+  a.down = true; b.down = true;
+  g.updateEndConditions();
+  assert.equal(g.state, 'dead');
+  const e = g.events.find((x) => x.type === 'capture');
+  assert.equal(e.winner, 'impostor'); assert.equal(e.imp, 2);
+});
+
+test('mode imposteur : chacun se réveille ailleurs, loin des autres et d\'elle, mêmes positions partout', () => {
+  const mk = (mode) => new Game({ rng: mulberry32(41), players: 4, mode, scatter: true, impostor: mode === 'host' ? 1 : -1 });
+  const h = mk('host'), c = mk('client');
+  const B = h.building, es = B.levels[B.enemyFloor].enemyStart, eL = B.levels[B.enemyFloor];
+  h.players.forEach((p, i) => {
+    const q = c.players[i];
+    assert.deepEqual([p.floor, p.pos.x, p.pos.z], [q.floor, q.pos.x, q.pos.z], 'serveur et client d\'accord');
+    const L = h.levelOf(p);
+    assert.ok(L.passable(L.cellOf(p.pos.x), L.cellOf(p.pos.z)));
+    if (p.floor === B.enemyFloor) assert.ok(Math.hypot(p.pos.x - eL.cx(es.c), p.pos.z - eL.cz(es.r)) >= 16);
+    for (const o of h.players) if (o !== p && o.floor === p.floor) assert.ok(Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z) > 12);
+  });
+  assert.ok(new Set(h.players.map((p) => p.floor)).size >= Math.min(4, h.levels.length) - 1, 'étages variés');
+});

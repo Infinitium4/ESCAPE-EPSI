@@ -1,0 +1,10 @@
+# Certificat HTTPS automatique pour $DOMAIN ; Caddy relaie aussi les WebSockets (wss://).
+{$DOMAIN} {
+	encode zstd gzip
+	# WebSockets relayés tels quels ; le serveur coupe lui-même les connexions mortes (ping toutes les 15 s)
+	reverse_proxy game:3000
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

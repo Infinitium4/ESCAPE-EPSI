@@ -46,12 +46,34 @@ export const CFG = {
     checkHideChance: 0.35,
     turnRate: 6,
     wardrobeOpenTime: 1.0,
+    doorPause: 0.7, // temps qu'elle perd à ouvrir une porte fermée (fermer derrière soi sert à quelque chose)
+    lightRange: 22, // elle repère le faisceau de ta lampe braqué sur elle jusqu'à cette distance
+    lightCone: 0.42, // demi-angle (rad) du faisceau
+    lightNotice: 2.2, // secondes de faisceau pour passer "méfiante"
+    lightCap: 0.85, // le faisceau seul ne déclenche jamais la poursuite
   },
+  // Retenir son souffle dans un casier (Espace)
+  breath: { max: 6, regen: 0.6, gaspNoise: 6, gaspLock: 2.5, breatheNoise: 2.4, breatheEvery: 1.3, breatheNear: 5 },
+  // Montée en tension : chaque étape franchie (courant, clé, porte) la rend plus dangereuse
+  rage: { chase: 0.06, hearing: 0.12, vision: 0.05, finaleDelay: 5 },
   bottle: { range: 10, speed: 14 },
   flashlight: { drain: 1 / 200, low: 0.2, batteryGain: 0.65 }, // la batterie dure ~200 s de lampe allumée
   items: { maxBottles: 5, maxBatteries: 3, maxMedkits: 2 },
   revive: { time: 3, reach: 2.2, hp: 1 },
+  // mode imposteur (coop 3+) : un joueur tiré au sort empêche les autres de sortir. La Gardienne l'ignore.
+  impostor: { minPlayers: 3, stabRange: 1.7, stabCone: 1.0, stabCooldown: 30, stabNoise: 4 },
   gun: { range: 30, noise: 38, stun: 3.5, immune: 9, cooldown: 0.45, ammoMax: 24, pack: 6, radius: 0.5 },
+  // true : tout l'arsenal est posé autour du point de départ (pratique pour tester) ; false : caché dans les étages 1 à 3
+  startArsenal: true,
+  // Arsenal. L'ennemie ne meurt jamais : les armes l'étourdissent (puis immunité courte), et chaque tir s'entend de loin.
+  //  ammo = clé d'inventaire ; max/pack = munitions portées / par boîte ; stun = secondes d'étourdissement
+  weapons: {
+    pistol: { slot: 1, name: 'Pistolet', ammo: 'ammo', max: 24, pack: 6, cooldown: 0.45, range: 30, radius: 0.5, stun: 3.5, noise: 38 },
+    shotgun: { slot: 2, name: 'Fusil à pompe', ammo: 'shells', max: 12, pack: 4, cooldown: 1.0, range: 13, pellets: 8, spread: 0.11, radius: 0.45, stun: 5.5, fullHits: 3, noise: 46 },
+    rifle: { slot: 3, name: 'M4', ammo: 'rifle', max: 90, pack: 30, cooldown: 0.095, range: 35, radius: 0.4, spread: 0.022, stun: 3, stagger: 0.2, staggerDecay: 0.5, noise: 40, auto: true },
+    grenade: { slot: 4, name: 'Grenade', ammo: 'grenades', max: 3, pack: 1, cooldown: 1.1, throwRange: 13, speed: 11, fuse: 2.3, blast: 5.5, stun: 7, lethal: 2.6, noise: 60 },
+    c4: { slot: 5, name: 'C4', ammo: 'c4', max: 2, pack: 1, cooldown: 0.6, blast: 6.5, stun: 8, lethal: 3, noise: 70 },
+  },
   quest: { fuses: 3, powerNoise: 40 },
 };
 

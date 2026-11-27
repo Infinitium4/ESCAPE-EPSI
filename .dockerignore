@@ -1,0 +1,10 @@
+node_modules
+dist
+la-gardienne.html
+_archive
+*.zip
+*.log
+.git
+.vscode
+.idea
+deploy/*.env

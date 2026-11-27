@@ -1,0 +1,29 @@
+# Variante sans Docker : service systemd.
+#   sudo cp deploy/la-gardienne.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now la-gardienne
+# Suppose le projet dans /opt/la-gardienne (npm ci && npm run build déjà faits) et un utilisateur système "gardienne".
+[Unit]
+Description=La Gardienne - serveur coop
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gardienne
+WorkingDirectory=/opt/la-gardienne
+Environment=NODE_ENV=production PORT=3000 HOST=0.0.0.0
+# EnvironmentFile=-/opt/la-gardienne/deploy/gardienne.env   (ACCESS_CODE=...)
+ExecStart=/usr/bin/node --max-old-space-size=256 server/server.js
+Restart=always
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=5
+# durcissement
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=384M
+
+[Install]
+WantedBy=multi-user.target
