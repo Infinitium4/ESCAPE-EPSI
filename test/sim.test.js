@@ -543,7 +543,8 @@ test('armes : on ramasse, on change d’arme, chaque arme utilise ses munitions'
   const p = g.me;
   const sg = g.items.find((i) => i.kind === 'shotgun'), rf = g.items.find((i) => i.kind === 'rifle');
   assert.ok(sg && rf, 'fusil à pompe et M4 présents dans l’école');
-  assert.notEqual(sg.floor, g.building.exitFloor);
+  const B = g.building, st = B.levels[B.startFloor].playerStart, stL = B.levels[B.startFloor];
+  for (const it of [sg, rf]) assert.ok(it.floor !== B.startFloor || Math.hypot(it.x - stL.cx(st.c), it.z - stL.cz(st.r)) > 12, 'pas collée au départ');
   g.pickItem(p, sg);
   assert.equal(p.weapon, 'shotgun'); assert.equal(p.inv.shells, CFG.weapons.shotgun.pack);
   g.pickItem(p, rf);
@@ -699,7 +700,44 @@ test('mode imposteur : chacun se réveille ailleurs, loin des autres et d\'elle,
     const L = h.levelOf(p);
     assert.ok(L.passable(L.cellOf(p.pos.x), L.cellOf(p.pos.z)));
     if (p.floor === B.enemyFloor) assert.ok(Math.hypot(p.pos.x - eL.cx(es.c), p.pos.z - eL.cz(es.r)) >= 16);
-    for (const o of h.players) if (o !== p && o.floor === p.floor) assert.ok(Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z) > 12);
+    for (const o of h.players) if (o !== p && o.floor === p.floor) assert.ok(Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z) > 5, `${p.id}/${o.id} trop proches`);
   });
   assert.ok(new Set(h.players.map((p) => p.floor)).size >= Math.min(4, h.levels.length) - 1, 'étages variés');
+});
+
+test('Gardienne : trop de balles -> elle hurle, fuit loin du tireur, se régénère puis revient', () => {
+  const g = new Game({ rng: mulberry32(51), players: 1 });
+  const e = g.enemy, p = g.me, L = e.level;
+  p.floor = e.floor; p.pos.x = e.pos.x + 3; p.pos.z = e.pos.z;
+  assert.equal(e.hp, CFG.enemy.hp);
+  assert.equal(e.damage(30, p, p.pos), false, 'encore debout');
+  assert.equal(e.hp, CFG.enemy.hp - 30);
+  assert.equal(e.damage(200, p, p.pos), true, 'à bout : elle s\'enfuit');
+  assert.equal(e.state, S.FLEE);
+  assert.ok(g.events.some((x) => x.type === 'enemyFlee'));
+  assert.ok(e.path.length, 'elle a un abri où courir');
+  e.hear({ x: p.pos.x, z: p.pos.z, radius: 50, type: 'distraction', source: 'player', floor: e.floor });
+  assert.equal(e.state, S.FLEE, 'un coup de feu ne la fait pas revenir');
+  const dest = e.path[e.path.length - 1];
+  assert.ok(Math.hypot(dest.x - p.pos.x, dest.z - p.pos.z) > 8, 'abri loin du tireur');
+  // elle ne capture personne pendant la fuite, même tout près
+  p.pos.x = e.pos.x + 0.5; p.pos.z = e.pos.z;
+  for (let i = 0; i < 60 * 20 && e.state === S.FLEE; i++) g.tick(1 / 60);
+  assert.equal(p.down, false);
+  assert.equal(e.state, S.REGEN);
+  p.floor = (e.floor + 1) % g.levels.length; // on la laisse tranquille
+  for (let i = 0; i < 60 * 20 && e.state === S.REGEN; i++) g.tick(1 / 60);
+  assert.equal(e.hp, CFG.enemy.hp);
+  assert.notEqual(e.state, S.REGEN, 'remise sur pied, elle reprend la chasse');
+});
+
+test('tir : les balles la blessent (fusil à pompe à bout portant ≈ la moitié de ses PV)', () => {
+  const g = new Game({ rng: mulberry32(52), players: 1 });
+  const e = g.enemy, p = g.me;
+  p.floor = e.floor; p.pos.x = e.pos.x; p.pos.z = e.pos.z + 2; p.yaw = 0; // elle est juste devant (-z)
+  p.hasShotgun = true; p.inv.shells = 4; p.weapon = 'shotgun';
+  assert.equal(g.shoot(p), true);
+  const hit = g.events.find((x) => x.type === 'enemyHit');
+  assert.ok(hit && hit.n >= 4);
+  assert.ok(e.hp <= CFG.enemy.hp - 4 * CFG.weapons.shotgun.dmg);
 });

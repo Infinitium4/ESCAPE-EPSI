@@ -53,6 +53,22 @@ const scorchTex = () => canvasTex(256, (x, s) => {
   }
 });
 
+/** Éclaboussure de sang : flaque irrégulière, gouttes projetées autour, bord plus sombre. */
+const bloodTex = () => canvasTex(128, (x, s) => {
+  const m = s / 2;
+  const blob = (cx, cy, r, a) => { x.fillStyle = radial(x, cx, cy, r, [[0, `rgba(95,4,8,${a})`], [0.75, `rgba(70,2,5,${a * 0.95})`], [1, 'rgba(50,0,3,0)']]); x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.fill(); };
+  for (let i = 0; i < 7; i++) blob(m + rnd(-12, 12), m + rnd(-12, 12), rnd(14, 26), 0.95);
+  for (let i = 0; i < 22; i++) { // projections
+    const a = Math.random() * Math.PI * 2, d = rnd(26, 58);
+    blob(m + Math.cos(a) * d, m + Math.sin(a) * d, rnd(1.5, 5), 0.9);
+  }
+  for (let i = 0; i < 6; i++) { // traînées
+    const a = Math.random() * Math.PI * 2, l = rnd(20, 50);
+    x.strokeStyle = 'rgba(80,3,6,0.8)'; x.lineWidth = rnd(1.5, 4); x.lineCap = 'round';
+    x.beginPath(); x.moveTo(m, m); x.lineTo(m + Math.cos(a) * l, m + Math.sin(a) * l); x.stroke();
+  }
+});
+
 /** Boule de feu irrégulière : plusieurs lobes superposés. */
 const fireTex = () => canvasTex(128, (x, s) => {
   const m = s / 2;
@@ -286,16 +302,21 @@ export class Fx {
     this.group = new THREE.Group();
     this.L = null; this.floor = 0;
     this.marks = new Map(); // étage -> [{ m: Matrix4, k: 'hole'|'scorch' }]
-    this.tex = { hole: holeTex(), scorch: scorchTex(), fire: fireTex(), smoke: smokeTex(), glow: glowTex(), ring: ringTex() };
+    this.tex = { hole: holeTex(), scorch: scorchTex(), blood: bloodTex(), fire: fireTex(), smoke: smokeTex(), glow: glowTex(), ring: ringTex() };
 
-    const decalMat = (map, off) => new THREE.MeshStandardMaterial({
-      map, transparent: true, depthWrite: false, roughness: 0.95, metalness: 0,
+    const decalMat = (map, off, roughness = 0.95) => new THREE.MeshStandardMaterial({
+      map, transparent: true, depthWrite: false, roughness, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: off, polygonOffsetUnits: off,
     });
     const plane = new THREE.PlaneGeometry(1, 1);
-    this.holes = new THREE.InstancedMesh(plane, decalMat(this.tex.hole, -4), 320);
-    this.scorch = new THREE.InstancedMesh(plane, decalMat(this.tex.scorch, -2), 24);
-    for (const m of [this.holes, this.scorch]) { m.count = 0; m.frustumCulled = false; m.renderOrder = 1; this.group.add(m); }
+    // traces persistantes par étage : trous de balles, brûlures, sang (le sang frais brille sous la lampe)
+    this.decals = {
+      hole: { mesh: new THREE.InstancedMesh(plane, decalMat(this.tex.hole, -4), 320), cap: 320 },
+      scorch: { mesh: new THREE.InstancedMesh(plane, decalMat(this.tex.scorch, -2), 24), cap: 24 },
+      blood: { mesh: new THREE.InstancedMesh(plane, decalMat(this.tex.blood, -3, 0.35), 260), cap: 260 },
+    };
+    for (const { mesh } of Object.values(this.decals)) { mesh.count = 0; mesh.frustumCulled = false; mesh.renderOrder = 1; this.group.add(mesh); }
+    this.bleedAcc = 0; this.bleedPos = null;
 
     this.sparks = new Sparks(400);
     this.glow = new Particles(500, true);   // braises, éclats chauds
@@ -316,7 +337,7 @@ export class Fx {
 
   /** Nouvel étage affiché : on efface l'éphémère et on remet les traces de cet étage. */
   setFloor(L, floor) {
-    this.L = L; this.floor = floor;
+    this.L = L; this.floor = floor; this.bleedPos = null;
     this.sparks.clear(); this.glow.clear(); this.dust.clear(); this.tracers.clear(); this.pending.length = 0;
     for (const b of this.blasts) this.disposeBlast(b);
     this.blasts.length = 0;
@@ -326,13 +347,13 @@ export class Fx {
 
   refreshMarks() {
     const list = this.marks.get(this.floor) || [];
-    let h = 0, s = 0;
+    const n = {};
+    for (const k in this.decals) n[k] = 0;
     for (const mk of list) {
-      if (mk.k === 'hole' && h < this.holes.instanceMatrix.count) this.holes.setMatrixAt(h++, mk.m);
-      else if (mk.k === 'scorch' && s < this.scorch.instanceMatrix.count) this.scorch.setMatrixAt(s++, mk.m);
+      const d = this.decals[mk.k];
+      if (d && n[mk.k] < d.cap) d.mesh.setMatrixAt(n[mk.k]++, mk.m);
     }
-    this.holes.count = h; this.scorch.count = s;
-    this.holes.instanceMatrix.needsUpdate = this.scorch.instanceMatrix.needsUpdate = true;
+    for (const k in this.decals) { this.decals[k].mesh.count = n[k]; this.decals[k].mesh.instanceMatrix.needsUpdate = true; }
   }
 
   addMark(k, pos, normal, size) {
@@ -342,7 +363,7 @@ export class Fx {
     if (!this.marks.has(this.floor)) this.marks.set(this.floor, []);
     const list = this.marks.get(this.floor);
     list.push({ m, k });
-    const cap = k === 'hole' ? 320 : 24;
+    const cap = this.decals[k].cap;
     const same = list.filter((x) => x.k === k);
     if (same.length > cap) list.splice(list.indexOf(same[0]), 1);
     this.refreshMarks();
@@ -386,14 +407,7 @@ export class Fx {
 
   impact({ P, normal, surf, dir, small }) {
     const n = small ? 0.45 : 1;
-    if (surf === 'body') { // gerbe sombre : la chose ne saigne pas rouge
-      for (let i = 0; i < 12 * n; i++) {
-        this.dust.spawn(P.x, P.y, P.z, -dir.x * rnd(0.5, 2) + rnd(-1, 1), rnd(-0.3, 1.2), -dir.z * rnd(0.5, 2) + rnd(-1, 1),
-          { life: rnd(0.5, 1), size: rnd(0.02, 0.05), color: [0.05, 0.01, 0.015], alpha: 0.9, grav: 6, drag: 1.5 });
-      }
-      this.dust.spawn(P.x, P.y, P.z, 0, 0.2, 0, { life: 0.7, size: 0.15, size1: 0.6, color: [0.04, 0.02, 0.03], alpha: 0.6, drag: 2 });
-      return;
-    }
+    if (surf === 'body') { this.bloodSpray(P, dir, n); return; }
     if (surf !== 'prop') this.addMark('hole', P, normal, small ? rnd(0.08, 0.1) : rnd(0.12, 0.15));
     const N = normal || dir.clone().negate();
     // rebond : réflexion de la balle + dispersion
@@ -414,6 +428,40 @@ export class Fx {
     }
     this.impactLight.position.copy(P).addScaledVector(N, 0.15);
     this.impactT = 0.06;
+  }
+
+  /** Balle dans un corps : gerbe de sang dans le sens du tir (sortie) et un peu vers le tireur, éclaboussures au sol et au mur derrière. */
+  bloodSpray(P, dir, n = 1) {
+    for (let i = 0; i < 26 * n; i++) {
+      const back = Math.random() < 0.25 ? -0.6 : 1; // la plupart sort de l'autre côté
+      this.dust.spawn(P.x, P.y, P.z, dir.x * back * rnd(1.5, 5) + rnd(-0.8, 0.8), rnd(-0.5, 1.8), dir.z * back * rnd(1.5, 5) + rnd(-0.8, 0.8),
+        { life: rnd(0.5, 1.0), size: rnd(0.03, 0.075), color: [0.75, 0.03, 0.04], alpha: 1, grav: 9.8, drag: 0.8, bounce: 0 });
+    }
+    // brume rouge à l'impact
+    for (let i = 0; i < 3; i++) this.dust.spawn(P.x, P.y, P.z, dir.x * rnd(0.4, 1.2) + rnd(-0.3, 0.3), rnd(0, 0.4), dir.z * rnd(0.4, 1.2) + rnd(-0.3, 0.3),
+      { life: rnd(0.5, 0.9), size: 0.15, size1: rnd(0.6, 0.9), color: [0.55, 0.02, 0.04], alpha: 0.6, drag: 3 });
+    if (!this.L) return;
+    // au sol, un peu plus loin dans l'axe du tir
+    const k = Math.random() < n ? 2 : 1;
+    for (let i = 0; i < k; i++) {
+      const d = rnd(0.3, 1.3);
+      this.addMark('blood', new THREE.Vector3(P.x + dir.x * d + rnd(-0.3, 0.3), 0.007, P.z + dir.z * d + rnd(-0.3, 0.3)), new THREE.Vector3(0, 1, 0), rnd(0.35, 0.8) * (n < 1 ? 0.7 : 1));
+    }
+    // sur le mur juste derrière
+    const h = Math.hypot(dir.x, dir.z) || 1, w = castWall(this.L, P.x, P.z, dir.x / h, dir.z / h, 1.8);
+    if (w && w.wall) this.addMark('blood', new THREE.Vector3(P.x + dir.x / h * w.d, THREE.MathUtils.clamp(P.y + rnd(-0.3, 0.2), 0.3, 2.2), P.z + dir.z / h * w.d), new THREE.Vector3(w.nx, 0, w.nz), rnd(0.4, 0.75));
+  }
+
+  /** Blessée, elle laisse une traînée de gouttes là où elle passe (appelé à chaque image). */
+  bleed(x, z, amount) {
+    if (amount <= 0 || !this.L) { this.bleedPos = null; return; }
+    if (!this.bleedPos) { this.bleedPos = { x, z }; return; }
+    this.bleedAcc += Math.hypot(x - this.bleedPos.x, z - this.bleedPos.z);
+    this.bleedPos.x = x; this.bleedPos.z = z;
+    const step = 1.1 - amount * 0.6; // plus elle est blessée, plus les gouttes sont rapprochées
+    if (this.bleedAcc < step) return;
+    this.bleedAcc = 0;
+    this.addMark('blood', new THREE.Vector3(x + rnd(-0.25, 0.25), 0.007, z + rnd(-0.25, 0.25)), new THREE.Vector3(0, 1, 0), rnd(0.12, 0.25) + amount * 0.2);
   }
 
   /** Explosion (grenade, C4) au sol en (x, z), rayon d'effet r. */

@@ -61,8 +61,9 @@ export class Game {
     this.impostorMode = impostor >= 0;
     if (this.players[impostor]) this.players[impostor].impostor = true;
     this.players.forEach((p, i) => { p.skin = skins[i] || null; });
+    this.scatter = scatter && players > 1;
     this.spawnItems();
-    if (scatter && players > 1) this.scatterPlayers();
+    if (this.scatter) this.scatterPlayers();
     else this.say('Un pistolet traîne dans le hall, derrière toi, vers la baie de brassage (côté ouest).');
     this.buildQuests();
     this.objective = this.currentObjective();
@@ -100,9 +101,27 @@ export class Game {
     };
     const add = (kind, s) => { if (s) this.items.push({ id: this.items.length, kind, floor: s.floor, x: s.x, z: s.z, room: s.room, taken: false }); };
     const upper = (s) => B.levels.length === 1 || s.floor !== B.exitFloor;
+    const st = B.levels[B.startFloor].playerStart, stL = B.levels[B.startFloor];
+    const farFromStart = (s) => s.floor !== B.startFloor || Math.hypot(s.x - stL.cx(st.c), s.z - stL.cz(st.r)) > 12;
+    // armes et munitions : n'importe quelle case libre de l'école (couloirs compris), espacées d'au moins 3 m
+    const cells = this.floorCells().filter(farFromStart);
+    const placed = [];
+    const anywhere = () => {
+      for (let tries = 0; tries < 40 && cells.length; tries++) {
+        const i = Math.floor(rng() * cells.length), s = cells[i];
+        if (placed.some((q) => q.floor === s.floor && Math.hypot(q.x - s.x, q.z - s.z) < 3)) continue;
+        cells.splice(i, 1);
+        // petit décalage dans la case : pas posé pile au centre
+        const o = { floor: s.floor, x: s.x + (rng() - 0.5) * 0.9, z: s.z + (rng() - 0.5) * 0.9, room: '' };
+        placed.push(o);
+        return o;
+      }
+      return cells.length ? cells.splice(Math.floor(rng() * cells.length), 1)[0] : null;
+    };
     // pistolet : le premier est posé dans le hall, tout près du départ ; les autres sont dispersés
-    add('pistol', take((s) => s.floor === B.startFloor && s.room === 'Hall') || take(() => true));
-    for (let i = 1; i < this.players.length; i++) add('pistol', take(() => true));
+    // en mode « chacun se réveille ailleurs », aucune arme n'est offerte au départ
+    add('pistol', (this.scatter ? null : take((s) => s.floor === B.startFloor && s.room === 'Hall')) || anywhere());
+    for (let i = 1; i < this.players.length; i++) add('pistol', anywhere());
     // clé : jamais au rez-de-chaussée ; 3 fusibles répartis ; 3 clés USB dans BDE / Mydil / Studio TV si elles existent
     const kf = B.pickKeyFloor(rng);
     add('key', take((s) => s.floor === kf));
@@ -110,18 +129,18 @@ export class Game {
       for (let i = 0; i < CFG.quest.fuses; i++) add('fuse', take(upper));
       for (const room of ['BDE', 'Mydil', 'Studio TV']) add('usb', take((s) => s.room === room) || take(upper));
     }
-    for (let i = 0; i < 5; i++) add('battery', take(() => true));
+    for (let i = 0; i < 4; i++) add('battery', take(() => true));
     for (let i = 0; i < 4; i++) add('bottle', take(() => true));
     for (let i = 0; i < 2; i++) add('medkit', take(() => true));
-    for (let i = 0; i < 5; i++) add('ammo', take(() => true));
+    for (let i = 0; i < 5; i++) add('ammo', anywhere());
     const heavy = ['shotgun', 'rifle', 'shells', 'shells', 'shells', 'rifleAmmo', 'rifleAmmo', 'rifleAmmo', 'grenade', 'grenade', 'grenade', 'c4', 'c4'];
     if (CFG.startArsenal) {
       // tout l'arsenal par terre, autour du point de départ
       const spots = this.spotsAround(B.startFloor, heavy.length);
       heavy.forEach((k, i) => add(k, spots[i]));
     } else {
-      // armes lourdes et explosifs : rares, jamais au rez-de-chaussée (il faut aller les chercher)
-      for (const k of heavy) add(k, take(k === 'shells' || k === 'rifleAmmo' ? () => true : upper));
+      // armes et munitions : réparties au hasard dans toute l'école (jamais à côté du départ)
+      for (const k of heavy) add(k, anywhere());
     }
     const k = this.items.find((x) => x.kind === 'key');
     // un seul emplacement de repli si le plan n'a aucun point de clé (tests à un étage)
@@ -130,27 +149,48 @@ export class Game {
 
   /** Chacun se réveille seul, ailleurs dans l'école : étages différents si possible, loin des autres et d'elle.
    *  Déterministe (graine partagée) : le serveur et les clients obtiennent les mêmes positions. */
+  /** Toutes les cases de sol libres (hors escaliers), en coordonnées monde. */
+  floorCells() {
+    // seulement ce qu'on atteint depuis le départ sans clé (rien derrière la porte d'entrée verrouillée, ni dehors)
+    const B = this.building, seen = new Set(), q = [], out = [];
+    const push = (f, c, r) => { const k = `${f},${c},${r}`; if (!seen.has(k)) { seen.add(k); q.push([f, c, r]); } };
+    const s0 = B.levels[B.startFloor].playerStart;
+    push(B.startFloor, s0.c, s0.r);
+    while (q.length) {
+      const [f, c, r] = q.shift(), L = this.levels[f];
+      if (L.at(c, r) === '.' && !L.flightAt(c, r)) out.push({ floor: f, x: L.cx(c), z: L.cz(r) });
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nc = c + dc, nr = r + dr, fl = L.flightAt(nc, nr);
+        if (fl) { const to = B.partner(f, fl); if (to) push(to.floor, to.flight.landing.c, to.flight.landing.r); }
+        else if (L.passable(nc, nr)) push(f, nc, nr);
+      }
+    }
+    return out;
+  }
+
   scatterPlayers() {
     const B = this.building, rng = this.rng;
     const es = B.levels[B.enemyFloor].enemyStart, eL = B.levels[B.enemyFloor];
     const ex = eL.cx(es.c), ez = eL.cz(es.r);
-    const spots = [];
-    B.levels.forEach((L, f) => L.spots.forEach((s) => {
-      const c = L.cellOf(s.x), r = L.cellOf(s.z);
-      if (!L.passable(c, r) || L.flightAt(c, r) || L.at(c, r) !== '.') return;
-      if (f === B.enemyFloor && Math.hypot(s.x - ex, s.z - ez) < 16) return;
-      if (this.items.some((it) => it.floor === f && Math.hypot(it.x - s.x, it.z - s.z) < 1)) return;
-      spots.push({ floor: f, x: L.cx(c), z: L.cz(r), room: s.room });
-    }));
+    // nom de la salle la plus proche (pour le message de réveil)
+    const roomNear = (f, x, z) => { let best = null, bd = 6; for (const s of B.levels[f].spots) { const d = Math.hypot(s.x - x, s.z - z); if (s.room && d < bd) { bd = d; best = s.room; } } return best; };
+    const spots = this.floorCells().filter((s) => !(s.floor === B.enemyFloor && Math.hypot(s.x - ex, s.z - ez) < 16)
+      && !this.items.some((it) => it.floor === s.floor && Math.hypot(it.x - s.x, it.z - s.z) < 1.2))
+      .map((s) => ({ ...s, room: roomNear(s.floor, s.x, s.z) }));
     // ordre des étages mélangé, puis on répartit les joueurs dessus à tour de rôle
     const floors = B.levels.map((_, f) => f);
     for (let i = floors.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [floors[i], floors[j]] = [floors[j], floors[i]]; }
     const used = [];
     this.players.forEach((p, i) => {
       const f = floors[i % floors.length];
-      const far = (s) => used.every((u) => u.floor !== s.floor || Math.hypot(u.x - s.x, u.z - s.z) > 12);
-      const pool = spots.filter((s) => s.floor === f && far(s));
-      const alt = pool.length ? pool : spots.filter(far);
+      // le plus loin possible des autres : 12 m, sinon on relâche (jamais deux joueurs au même endroit)
+      let alt = [];
+      for (const min of [12, 8, 5, 2]) {
+        const far = (s) => used.every((u) => u.floor !== s.floor || Math.hypot(u.x - s.x, u.z - s.z) > min);
+        alt = spots.filter((s) => s.floor === f && far(s));
+        if (!alt.length) alt = spots.filter(far);
+        if (alt.length) break;
+      }
       const s = alt.length ? alt[Math.floor(rng() * alt.length)] : null;
       if (!s) return; // plan trop petit : on reste au départ commun
       used.push(s);
@@ -757,13 +797,14 @@ export class Game {
     this.events.push({ type: 'shot', pid: p.id, w, floor: p.floor, sx: p.pos.x, sz: p.pos.z, tx: first.tx, tz: first.tz, pt: Math.round((Number.isFinite(pt) ? Math.max(-1.5, Math.min(1.5, pt)) : 0) * 1000) / 1000, hit, imp: imp.length ? imp : undefined });
     if (enemyHits) {
       const e = this.enemy;
-      if (w === 'shotgun') e.shotBy(p, Math.max(1.5, W.stun * Math.min(1, enemyHits / W.fullHits)));
+      this.events.push({ type: 'enemyHit', floor: p.floor, x: e.pos.x, z: e.pos.z, w, n: enemyHits });
+      if (e.damage(W.dmg * enemyHits, p, { x: p.pos.x, z: p.pos.z })) { /* elle s'enfuit : pas d'étourdissement */ }
+      else if (w === 'shotgun') e.shotBy(p, Math.max(1.5, W.stun * Math.min(1, enemyHits / W.fullHits)));
       else if (w === 'rifle') {
         // le M4 ne l'arrête pas d'une balle : il faut la toucher plusieurs fois de suite
         e.stagger += W.stagger * enemyHits;
         if (e.stagger >= 1) { e.stagger = 0; e.shotBy(p, W.stun); }
       } else e.shotBy(p, W.stun);
-      this.events.push({ type: 'enemyHit', floor: p.floor, x: e.pos.x, z: e.pos.z, w });
     }
     for (const o of victims) {
       this.events.push({ type: 'friendlyFire', by: p.id, pid: o.id });
@@ -896,8 +937,9 @@ export class Game {
     if (e.floor === floor) {
       const d = Math.hypot(e.pos.x - x, e.pos.z - z);
       if (d < W.blast && L.los(x, z, e.pos.x, e.pos.z)) {
-        e.blast(W.stun * (d < W.blast * 0.5 ? 1 : 0.6), { x, z });
-        this.events.push({ type: 'enemyHit', floor, x: e.pos.x, z: e.pos.z, w: 'blast' });
+        const close = d < W.blast * 0.5;
+        this.events.push({ type: 'enemyHit', floor, x: e.pos.x, z: e.pos.z, w: 'blast', n: 6 });
+        if (!e.damage(W.dmg * (close ? 1 : 0.55), null, { x, z })) e.blast(W.stun * (close ? 1 : 0.6), { x, z });
       }
     }
     for (const o of this.players) {

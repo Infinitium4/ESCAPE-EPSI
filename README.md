@@ -47,6 +47,12 @@ Optionnel : 3 clés USB (BDE, Mydil, Studio TV) → +2 piles et une trousse pour
 | 5 | C4 | clic = poser, re-clic = faire sauter à distance (piège + bouteille) |
 
 Molette = arme suivante. Les explosions ouvrent les portes proches.
+Armes et munitions sont posées **à plat sur le sol**, n'importe où dans l'école (jamais près du départ), sans halo : on les trouve à la lampe.
+
+**Blessures** : la Gardienne a 100 PV (pistolet 14, plomb 6, balle de M4 6, grenade 55, C4 75). Elle saigne (gerbes, éclaboussures au sol et aux murs) et, blessée, laisse une traînée de sang.
+À 0 PV elle **hurle et s'enfuit** à l'autre bout de l'étage, se régénère à l'abri (~10 s), puis reprend la chasse. Elle ne meurt jamais.
+
+**Lampe** : une pile dure ~2 min 20 ; la portée (20 m max) et l'intensité baissent avec la pile, et sous 15 % elle grésille.
 
 **Skin** : dans le menu coop, couleur du haut / du bas / de peau et couvre-chef (casquette, bonnet, capuche, masque). Gardé dans le navigateur, visible par les autres.
 

@@ -1,13 +1,15 @@
 // Construit la scène 3D à partir du Level (logique) et anime portes, armoires, clé, bouteilles.
 import * as THREE from 'three';
 import { makePistol } from './pistol.js';
-import { makeModel } from './gunModel.js';
+import { makeModel, modelsReady } from './gunModel.js';
 import { Fx } from './fx.js';
 import { CS, WALL_H } from '../sim/level.js';
 const RISE = WALL_H;
 import { wallTexture, floorTexture, ceilingTexture, woodTexture, glassTexture, muralTexture, exitSignTexture, stairLabelTexture, plaqueTexture } from './textures.js';
 
 const DOOR_W = 1.9, DOOR_H = 2.6, DOOR_T = 0.11;
+// armes et munitions : posées à plat sur le sol, sans halo ni rotation (on les trouve à la lampe)
+const GROUND = new Set(['pistol', 'shotgun', 'rifle', 'grenade', 'c4', 'ammo', 'shells', 'rifleAmmo']);
 
 const std2 = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.4 });
 export class World {
@@ -20,6 +22,11 @@ export class World {
     this.bottleViews = new Map();
     this.shared = null;
     this.fx = new Fx(); // à ajouter à la scène à part (survit aux changements d'étage)
+    // les modèles 3D des armes arrivent un peu après le lancement : on remplace alors les modèles de secours au sol
+    modelsReady.then(() => {
+      if (!this.itemViews) return;
+      for (const [id, o] of [...this.itemViews]) if (GROUND.has(o.it.kind)) { this.group.remove(o.v); this.itemViews.delete(id); this.addItemView(o.it); }
+    });
   }
 
   mats() {
@@ -76,10 +83,32 @@ export class World {
   }
 
   addItemView(it) {
-    const v = this.makeItem(it.kind);
-    v.add(this.makeHalo(it.kind));
-    v.position.set(it.x, 0.9, it.z);
-    this.group.add(v); this.itemViews.set(it.id, { v, it });
+    const ground = GROUND.has(it.kind);
+    const v = ground ? this.makeGroundItem(it.kind, it.id) : this.makeItem(it.kind);
+    if (!ground) v.add(this.makeHalo(it.kind));
+    v.position.set(it.x, ground ? 0 : 0.9, it.z);
+    this.group.add(v); this.itemViews.set(it.id, { v, it, ground });
+  }
+
+  /** Arme ou munitions couchée sur le sol, orientée au hasard (déterministe), posée exactement au ras du sol. */
+  makeGroundItem(kind, id) {
+    const outer = new THREE.Group(), g = new THREE.Group(); outer.add(g);
+    if (kind === 'pistol') {
+      const m = makePistol(); m.scale.setScalar(1.3); m.rotation.x = Math.PI / 2; g.add(m); // couché sur le flanc
+    } else if (kind === 'shotgun' || kind === 'rifle' || kind === 'grenade' || kind === 'c4') {
+      const m = makeModel(kind);
+      if (m) {
+        m.scale.setScalar({ shotgun: 1, rifle: 1, grenade: 1.5, c4: 1.2 }[kind]);
+        if (kind !== 'c4') m.rotation.z = Math.PI / 2; // fusils sur le flanc, grenade roulée
+        g.add(m);
+      } else g.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.08), new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.6 })));
+    } else { const m = this.makeItem(kind); m.scale.multiplyScalar(0.75); g.add(m); } // boîtes de munitions
+    g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    g.rotation.y = id * 2.399 + 0.7;
+    outer.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(g);
+    g.position.y = -box.min.y + 0.004;
+    return outer;
   }
 
   build(game) {
@@ -481,10 +510,11 @@ export class World {
       let best = null, bd = 7;
       // objets lâchés par un coéquipier à terre : ils peuvent apparaître sur cet étage en cours de partie
       for (const it of game.items) if (it.moved && !it.taken && it.floor === game.floor && !this.itemViews.has(it.id)) this.addItemView(it);
-      for (const { v, it } of this.itemViews.values()) {
+      for (const { v, it, ground } of this.itemViews.values()) {
         v.visible = !it.taken && it.floor === game.floor;
         if (!v.visible) continue;
         v.position.x = it.x; v.position.z = it.z;
+        if (ground) continue; // au sol : immobile, pas de lueur
         v.rotation.y = time * 1.5 + it.id;
         v.position.y = 0.95 + Math.sin(time * 2 + it.id) * 0.05;
         const d = Math.hypot(it.x - p.x, it.z - p.z);

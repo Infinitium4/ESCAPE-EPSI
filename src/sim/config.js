@@ -51,28 +51,35 @@ export const CFG = {
     lightCone: 0.42, // demi-angle (rad) du faisceau
     lightNotice: 2.2, // secondes de faisceau pour passer "méfiante"
     lightCap: 0.85, // le faisceau seul ne déclenche jamais la poursuite
+    // points de vie : trop de balles d'un coup -> elle hurle, s'enfuit loin des joueurs et se régénère avant de revenir
+    hp: 100,
+    fleeSpeed: 4.2,
+    regen: 9, // PV/s une fois à l'abri
+    passiveRegen: 2.5, // PV/s le reste du temps, 6 s après la dernière blessure
+    passiveDelay: 6,
+    bleedBelow: 0.6, // sous 60 % de PV elle laisse une traînée de sang
   },
   // Retenir son souffle dans un casier (Espace)
   breath: { max: 6, regen: 0.6, gaspNoise: 6, gaspLock: 2.5, breatheNoise: 2.4, breatheEvery: 1.3, breatheNear: 5 },
   // Montée en tension : chaque étape franchie (courant, clé, porte) la rend plus dangereuse
   rage: { chase: 0.06, hearing: 0.12, vision: 0.05, finaleDelay: 5 },
   bottle: { range: 10, speed: 14 },
-  flashlight: { drain: 1 / 200, low: 0.2, batteryGain: 0.65 }, // la batterie dure ~200 s de lampe allumée
+  flashlight: { drain: 1 / 140, low: 0.2, batteryGain: 0.6, range: 20 }, // une pile dure ~2 min 20 de lampe allumée ; portée max 20 m (moins quand la pile faiblit)
   items: { maxBottles: 5, maxBatteries: 3, maxMedkits: 2 },
   revive: { time: 3, reach: 2.2, hp: 1 },
   // mode imposteur (coop 3+) : un joueur tiré au sort empêche les autres de sortir. La Gardienne l'ignore.
   impostor: { minPlayers: 3, stabRange: 1.7, stabCone: 1.0, stabCooldown: 30, stabNoise: 4 },
   gun: { range: 30, noise: 38, stun: 3.5, immune: 9, cooldown: 0.45, ammoMax: 24, pack: 6, radius: 0.5 },
   // true : tout l'arsenal est posé autour du point de départ (pratique pour tester) ; false : caché dans les étages 1 à 3
-  startArsenal: true,
+  startArsenal: false,
   // Arsenal. L'ennemie ne meurt jamais : les armes l'étourdissent (puis immunité courte), et chaque tir s'entend de loin.
   //  ammo = clé d'inventaire ; max/pack = munitions portées / par boîte ; stun = secondes d'étourdissement
   weapons: {
-    pistol: { slot: 1, name: 'Pistolet', ammo: 'ammo', max: 24, pack: 6, cooldown: 0.45, range: 30, radius: 0.5, stun: 3.5, noise: 38 },
-    shotgun: { slot: 2, name: 'Fusil à pompe', ammo: 'shells', max: 12, pack: 4, cooldown: 1.0, range: 13, pellets: 8, spread: 0.11, radius: 0.45, stun: 5.5, fullHits: 3, noise: 46 },
-    rifle: { slot: 3, name: 'M4', ammo: 'rifle', max: 90, pack: 30, cooldown: 0.095, range: 35, radius: 0.4, spread: 0.022, stun: 3, stagger: 0.2, staggerDecay: 0.5, noise: 40, auto: true },
-    grenade: { slot: 4, name: 'Grenade', ammo: 'grenades', max: 3, pack: 1, cooldown: 1.1, throwRange: 13, speed: 11, fuse: 2.3, blast: 5.5, stun: 7, lethal: 2.6, noise: 60 },
-    c4: { slot: 5, name: 'C4', ammo: 'c4', max: 2, pack: 1, cooldown: 0.6, blast: 6.5, stun: 8, lethal: 3, noise: 70 },
+    pistol: { slot: 1, name: 'Pistolet', ammo: 'ammo', max: 24, pack: 6, cooldown: 0.45, range: 30, radius: 0.5, stun: 3.5, noise: 38, dmg: 14 },
+    shotgun: { slot: 2, name: 'Fusil à pompe', ammo: 'shells', max: 12, pack: 4, cooldown: 1.0, range: 13, pellets: 8, spread: 0.11, radius: 0.45, stun: 5.5, fullHits: 3, noise: 46, dmg: 6 }, // dmg par plomb
+    rifle: { slot: 3, name: 'M4', ammo: 'rifle', max: 90, pack: 30, cooldown: 0.095, range: 35, radius: 0.4, spread: 0.022, stun: 3, stagger: 0.2, staggerDecay: 0.5, noise: 40, auto: true, dmg: 6 },
+    grenade: { slot: 4, name: 'Grenade', ammo: 'grenades', max: 3, pack: 1, cooldown: 1.1, throwRange: 13, speed: 11, fuse: 2.3, blast: 5.5, stun: 7, lethal: 2.6, noise: 60, dmg: 55 },
+    c4: { slot: 5, name: 'C4', ammo: 'c4', max: 2, pack: 1, cooldown: 0.6, blast: 6.5, stun: 8, lethal: 3, noise: 70, dmg: 75 },
   },
   quest: { fuses: 3, powerNoise: 40 },
 };

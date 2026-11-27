@@ -384,6 +384,18 @@ export class AudioEngine {
     // débris et éclats de verre qui retombent
     for (let i = 0; i < 16; i++) this.burst(d, { freq: 1800 + Math.random() * 4500, q: 3, type: 'bandpass', dur: 0.03 + Math.random() * 0.05, vol: 0.12 + Math.random() * 0.25, at: 0.35 + Math.random() * 1.8 });
   }
+  /** Elle hurle de douleur avant de s'enfuir : cri strident et dissonant, audible de loin. */
+  scream(x, z, occ = 0) {
+    if (!this.ctx) return;
+    const d = this.pannerAt(x, z, 1.6, occ);
+    for (const det of [0, 37, -23]) {
+      this.tone(d, { f0: 620 + det, f1: 1350 + det, type: 'sawtooth', dur: 0.45, vol: 0.32, attack: 0.03 });
+      this.tone(d, { f0: 1350 + det, f1: 480 + det, type: 'sawtooth', dur: 1.5, vol: 0.28, at: 0.42, attack: 0.02 });
+    }
+    this.burst(d, { freq: 2600, q: 2.5, type: 'bandpass', dur: 1.8, vol: 0.9 });
+    this.tone(d, { f0: 150, f1: 85, type: 'square', dur: 1.6, vol: 0.18, at: 0.2 });
+    this.burst(this.verbIn, { freq: 1800, q: 1.2, type: 'bandpass', dur: 2.2, vol: 0.5 });
+  }
   /** Coup de couteau tout proche (étouffé, à peine audible). */
   stab(x, z, occ = 0) {
     if (!this.ctx) return;

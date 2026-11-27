@@ -14,7 +14,7 @@ export function makeSnapshot(g) {
     mv: g.items.filter((i) => i.moved).map((i) => [i.id, i.floor, r2(i.x), r2(i.z)]),
     ch: g.charges.map((c) => [c.id, c.floor, r2(c.x), r2(c.z), c.owner]),
     dr: g.levels.map((L) => [...L.doors.values()].map((d) => (d.open ? 1 : 0) | (d.locked ? 2 : 0))),
-    en: { f: e.floor, x: r2(e.pos.x), z: r2(e.pos.z), y: r3(e.yaw), s: e.state, su: r2(e.suspicion), sg: e.seeing ? 1 : 0, sp: r2(e.speedNow), pe: e.pending ? 1 : 0 },
+    en: { f: e.floor, x: r2(e.pos.x), z: r2(e.pos.z), y: r3(e.yaw), s: e.state, su: r2(e.suspicion), sg: e.seeing ? 1 : 0, sp: r2(e.speedNow), pe: e.pending ? 1 : 0, hp: Math.round(e.hp) },
     ps: g.players.map((p) => ({
       x: r2(p.pos.x), z: r2(p.pos.z), y: r3(p.yaw), f: p.floor, sy: r2(p.stairY),
       d: p.dead ? 2 : p.down ? 1 : 0, h: p.hidden ? p.hidden.id : -1, fl: p.flashlight ? 1 : 0, ba: r3(p.battery),
@@ -40,7 +40,7 @@ export function applySnapshot(g, s) {
     for (const d of g.levels[f].doors.values()) { const v = arr[i++] | 0; d.open = !!(v & 1); d.locked = !!(v & 2); }
   });
   const e = g.enemy, E = s.en;
-  e.floor = E.f; e.pos.x = E.x; e.pos.z = E.z; e.yaw = E.y; e.state = E.s; e.suspicion = E.su; e.seeing = !!E.sg; e.speedNow = E.sp;
+  e.floor = E.f; e.pos.x = E.x; e.pos.z = E.z; e.yaw = E.y; e.state = E.s; e.suspicion = E.su; e.seeing = !!E.sg; e.speedNow = E.sp; e.hp = E.hp ?? e.hp;
   s.ps.forEach((v, i) => {
     const p = g.players[i];
     if (!p) return;

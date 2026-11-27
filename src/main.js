@@ -390,7 +390,19 @@ function handleEvents() {
         audio.explosion(e.x, e.z, occOf(e.x, e.z, e.floor), same ? 1 : 0.5);
         break;
       }
-      case 'enemyHit': case 'enemyStun': if (e.floor === game.me.floor) audio.enemyHurt?.(); break;
+      case 'enemyHit':
+        if (e.floor === game.me.floor) {
+          audio.enemyHurt?.();
+          if (e.w === 'blast') { const a = Math.random() * Math.PI * 2; world.fx.bloodSpray(new THREE.Vector3(e.x, 1.1, e.z), new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), 1.5); }
+        }
+        break;
+      case 'enemyStun': if (e.floor === game.me.floor) audio.enemyHurt?.(); break;
+      case 'enemyFlee': {
+        const same = e.floor === game.me.floor;
+        audio.scream(e.x, e.z, same ? occOf(e.x, e.z, e.floor) : 2 + Math.abs(e.floor - game.me.floor));
+        if (same) { banner('Elle hurle… et s\'enfuit se soigner', 3500); shake = Math.max(shake, 0.3); }
+        break;
+      }
       case 'friendlyFire': if (e.pid === game.me.id) { banner('On t\'a tiré dessus !', 2500); } break;
       case 'hide': audio.hideSound(); if (e.pid === game.me.id) { yaw = game.me.yaw; pitch = 0; } break;
       case 'unhide': audio.hideSound(); if (e.pid === game.me.id) yaw = game.me.yaw; break;
@@ -639,6 +651,10 @@ function frame(now) {
   if (net) game.enemy.dist = game.enemy.floor === me.floor ? Math.hypot(game.enemy.pos.x - me.pos.x, game.enemy.pos.z - me.pos.z) : 99;
   world.update(rawDt, game, time);
   world.fx.update(rawDt, camera, renderer);
+  { // blessée, elle laisse une traînée de sang
+    const en = game.enemy, lim = CFG.enemy.hp * CFG.enemy.bleedBelow, hp = en.hp ?? CFG.enemy.hp;
+    world.fx.bleed(en.pos.x, en.pos.z, en.floor === me.floor && hp < lim ? 1 - hp / lim : 0);
+  }
   avatars.update(rawDt, game, time);
   enemyMesh.update(rawDt, game.enemy, time);
   enemyMesh.group.visible = game.enemy.floor === me.floor;
@@ -652,6 +668,9 @@ function frame(now) {
   flash.intensity = FLASH_I * f;
   hot.visible = flash.visible; hot.intensity = FLASH_I * 0.7 * f * (0.4 + 0.6 * me.battery);
   flash.intensity *= 0.55 + 0.45 * me.battery; // pile faible : faisceau plus jaune et plus faible
+  // portée limitée, qui raccourcit avec la pile ; sous 15 % la lampe grésille et s'éteint par à-coups
+  flash.distance = CFG.flashlight.range * (0.55 + 0.45 * me.battery); hot.distance = flash.distance * 0.8;
+  if (me.battery < 0.15 && Math.random() < (0.15 - me.battery) * 1.2) { flash.intensity *= 0.05; hot.intensity *= 0.05; }
   flash.color.setRGB(1, 0.94 - (1 - me.battery) * 0.1, 0.86 - (1 - me.battery) * 0.25);
 
   {
