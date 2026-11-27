@@ -92,7 +92,8 @@
   #role { position:absolute; left:50%; bottom:88px; transform:translateX(-50%); font-size:12px; letter-spacing:.06em; color:var(--dim); opacity:0; transition:opacity 1.2s; pointer-events:none; white-space:nowrap; text-shadow:0 1px 3px #000; }
   #role.on { opacity:.75; }
   #impHud { position:absolute; left:20px; bottom:122px; font-size:12px; letter-spacing:.05em; color:var(--dim); display:none; opacity:.7; text-shadow:0 1px 3px #000; }
-  #impHud.ready { opacity:1; } #impHud.on { display:block; }
+  #impHud { white-space:pre; line-height:1.6; }
+  #impHud.ready { opacity:1; } #impHud.on { display:block; } #impHud.seen { color:#c9a27a; opacity:1; }
   .skin { display:flex; gap:14px; align-items:center; justify-content:center; flex-wrap:wrap; }
   .skin canvas { width:64px; height:96px; }
   .skin .opts { display:flex; flex-direction:column; gap:5px; font-size:12px; }

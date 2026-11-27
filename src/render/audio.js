@@ -396,6 +396,15 @@ export class AudioEngine {
     this.tone(d, { f0: 150, f1: 85, type: 'square', dur: 1.6, vol: 0.18, at: 0.2 });
     this.burst(this.verbIn, { freq: 1800, q: 1.2, type: 'bandpass', dur: 2.2, vol: 0.5 });
   }
+  /** Casier piégé : la porte métallique claque et se coince. */
+  trapSlam(x, z, occ = 0) {
+    if (!this.ctx) return;
+    const d = this.pannerAt(x, z, 1.2, occ);
+    this.burst(d, { freq: 300, dur: 0.25, vol: 1.6 });
+    this.burst(d, { freq: 2200, q: 6, type: 'bandpass', dur: 0.6, vol: 0.5 });
+    this.tone(d, { f0: 180, f1: 120, type: 'square', dur: 0.4, vol: 0.25 });
+    this.burst(this.verbIn, { freq: 900, dur: 1.2, vol: 0.5 });
+  }
   /** Coup de couteau tout proche (étouffé, à peine audible). */
   stab(x, z, occ = 0) {
     if (!this.ctx) return;

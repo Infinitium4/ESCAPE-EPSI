@@ -92,7 +92,8 @@ export class Avatars {
       if (p === me) continue;
       let v = this.views.get(p.id);
       if (!v) { v = this.make(p); this.views.set(p.id, v); }
-      if (v.tagName !== p.name) { v.g.remove(v.tag); v.tag = nameSprite(p.name, v.top); v.tag.position.y = 2.05; v.g.add(v.tag); v.tagName = p.name; }
+      const tagName = p.exposed ? `☠ ${p.name}` : p.name; // démasqué : nom en rouge, visible de tous
+      if (v.tagName !== tagName) { v.g.remove(v.tag); v.tag = nameSprite(tagName, p.exposed ? 0xd4382c : v.top); v.tag.position.y = 2.05; v.g.add(v.tag); v.tagName = tagName; }
       const show = p.floor === me.floor && !p.hidden && !p.escaped;
       v.g.visible = show;
       if (!show) { v.wx = p.pos.x; v.wz = p.pos.z; continue; }

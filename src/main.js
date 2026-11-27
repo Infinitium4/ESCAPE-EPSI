@@ -218,7 +218,7 @@ async function joinCoop() {
     net = new Net({
       onLobby: (m) => { if (mode === 'dead' || mode === 'won' || mode === 'paused' || mode === 'playing') leaveToLobby(); renderLobby(m); },
       onStart: (g) => { settings.difficulty = 'normal'; startGame(g); lock(); showRole(g); },
-      onStabFail: () => banner('Personne à portée', 1000),
+      onAbilityFail: (a) => banner({ stab: 'Personne de dos à portée', lure: 'Appât pas prêt', trap: 'Vise un casier libre' }[a] || '', 1200),
       onError: (msg) => { $('netErr').textContent = msg; show('lobby', false); show('start', true); },
       onClose: () => { if (net) { net = null; game = null; mode = 'menu'; for (const id of ['lobby', 'pause', 'dead', 'won']) show(id, false); $('hud').classList.remove('on'); show('start', true); $('netErr').textContent = 'Connexion au serveur perdue.'; document.exitPointerLock?.(); } },
     });
@@ -237,7 +237,7 @@ function showRole(g) {
   if (!g.impostorMode) return;
   // une petite ligne grise, de même longueur pour les deux rôles : on ne devine rien en regardant l'écran du voisin
   const r = $('role');
-  r.textContent = g.me.impostor ? 'rôle : imposteur · élimine-les en douce · [V] couteau · elle t\'ignore'
+  r.textContent = g.me.impostor ? 'rôle : imposteur · ne te fais pas voir · [V] couteau dans le dos · [B] appât · [N] piéger un casier'
     : 'rôle : survivant · sors vivant · un imposteur est parmi vous';
   r.classList.add('on');
   clearTimeout(showRole.t); showRole.t = setTimeout(() => r.classList.remove('on'), 6000);
@@ -272,9 +272,10 @@ document.addEventListener('keydown', (e) => {
     else if (e.code === 'KeyF') game.toggleFlashlight();
     else if (e.code === 'KeyG') { if (net) net.act('bottle'); else game.throwBottle(); }
     else if (e.code === 'KeyR') { if (net) net.act('battery'); else game.useBattery(); }
-    else if (e.code === 'KeyV' && net && game.me.impostor) {
-      if (game.t < (game.me.stabT || 0)) banner(`Couteau : encore ${Math.ceil(game.me.stabT - game.t)} s`, 1200);
-      else net.act('stab', { x: game.me.pos.x, z: game.me.pos.z, yaw: game.me.yaw });
+    else if (net && game.me.impostor && ABIL[e.code]) {
+      const [a, k, label] = ABIL[e.code], left = (game.me[k] || 0) - game.t;
+      if (left > 0) banner(`${label} : encore ${Math.ceil(left)} s`, 1200);
+      else net.act(a, { x: game.me.pos.x, z: game.me.pos.z, yaw: game.me.yaw });
     }
     else if (/^Digit[1-5]$/.test(e.code)) selectWeapon(SLOTS[+e.code.slice(5) - 1]);
     else if (e.code === 'Tab') { $('quests').style.display = $('quests').style.display === 'none' ? '' : 'none'; e.preventDefault(); }
@@ -284,6 +285,8 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseHeld = false; });
+// capacités de l'imposteur : touche -> [action, recharge, nom]
+const ABIL = { KeyV: ['stab', 'stabT', 'Couteau'], KeyB: ['lure', 'lureT', 'Appât'], KeyN: ['trap', 'trapT', 'Piège'] };
 // ---------------------------------------------------------------- armes : sélection, tir (maintenu = automatique pour le M4)
 const SLOTS = ['pistol', 'shotgun', 'rifle', 'grenade', 'c4'];
 let mouseHeld = false, netFireT = 0;
@@ -429,6 +432,15 @@ function handleEvents() {
         if (e.pid === game.me.id) { audio.scare(); hurtT = 1; $('redflash').style.opacity = 1; setTimeout(() => { $('redflash').style.opacity = 0; }, 600); }
         else if (e.floor === game.me.floor && Math.hypot(e.x - game.me.pos.x, e.z - game.me.pos.z) < 9) audio.stab?.(e.x, e.z, occOf(e.x, e.z, e.floor));
         break;
+      case 'exposed':
+        if (e.pid === game.me.id) { banner('On t\'a vu ! Tu es démasqué', 4500); audio.scare(); }
+        else banner(`${e.name} est l'imposteur !`, 5000);
+        lastTeam = '';
+        break;
+      case 'trap':
+        if (e.floor === game.me.floor) audio.trapSlam?.(e.x, e.z, occOf(e.x, e.z, e.floor));
+        if (e.pid === game.me.id) { hurtT = 0.6; banner('Piégé ! La porte du casier est bloquée…', 3000); }
+        break;
       case 'capture': onCapture(e); break;
       case 'win': onWin(e); break;
     }
@@ -501,7 +513,7 @@ function updateHud() {
   const qs = game.quests.map((q) => `<div class="${q.done ? 'done' : ''} ${q.optional ? 'opt' : ''}">${q.done ? '✔' : '▫'} ${q.title}${q.goal > 1 && !q.done ? ` (${q.progress}/${q.goal})` : ''}${q.optional && !q.done ? ' — optionnel' : ''}</div>`).join('');
   if (qs !== lastQ) { $('quests').innerHTML = `<b>Quêtes</b>${qs}`; lastQ = qs; }
   if (game.players.length > 1) {
-    const tm = game.players.filter((o) => o !== p).map((o) => `<div class="${o.dead ? 'dead' : o.down ? 'down' : o.escaped ? 'out' : ''}">${esc(o.name)} · ${o.escaped ? 'dehors' : o.dead ? 'MORT' : o.down ? 'À TERRE' : game.impostorMode ? '…' : game.building.names[o.floor]}</div>`).join('');
+    const tm = game.players.filter((o) => o !== p).map((o) => `<div class="${o.dead ? 'dead' : o.down ? 'down' : o.escaped ? 'out' : ''}">${esc(o.name)} · ${o.escaped ? 'dehors' : o.dead ? 'MORT' : o.down ? 'À TERRE' : game.impostorMode ? '…' : game.building.names[o.floor]}${o.exposed ? ' · IMPOSTEUR' : ''}</div>`).join('');
     if (tm !== lastTeam) { $('team').innerHTML = tm; lastTeam = tm; }
   }
   const fn = game.building.names[p.floor];
@@ -524,10 +536,17 @@ function updateHud() {
     const ih = $('impHud'), on = game.impostorMode && p.impostor && !p.down && mode === 'playing';
     ih.classList.toggle('on', on);
     if (on) {
-      const cd = Math.ceil((p.stabT || 0) - game.t), tg = cd <= 0 ? game.stabTarget(p) : null;
-      const t = cd > 0 ? `[V] ${cd} s` : tg ? `[V] ${tg.down ? 'achever' : 'couteau'} · ${tg.name}` : '[V] prêt';
+      const cd = (k) => Math.ceil((p[k] || 0) - game.t);
+      const tg = cd('stabT') <= 0 ? game.stabTarget(p) : null;
+      const knife = cd('stabT') > 0 ? `[V] ${cd('stabT')} s` : tg ? `[V] ${tg.down ? 'achever' : 'couteau'} · ${tg.name}` : '[V] couteau';
+      const lure = cd('lureT') > 0 ? `[B] ${cd('lureT')} s` : '[B] appât';
+      const it = game.findInteractable(p), trap = cd('trapT') > 0 ? `[N] ${cd('trapT')} s` : it && it.kind === 'wardrobe' ? '[N] piéger ce casier' : '[N] piège';
+      // quelqu'un te regarde : l'action serait vue (et tu serais démasqué)
+      const seen = p.exposed ? 'DÉMASQUÉ' : game.witnesses(p).length ? '● on te voit' : '○ personne ne te voit';
+      const t = `${knife}   ${lure}   ${trap}\n${seen}`;
       if (ih.textContent !== t) ih.textContent = t;
       ih.classList.toggle('ready', !!tg);
+      ih.classList.toggle('seen', !p.exposed && game.witnesses(p).length > 0);
     }
   }
   if (p.down && game.players.length > 1 && game.state === 'playing') {

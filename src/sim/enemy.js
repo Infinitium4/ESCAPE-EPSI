@@ -21,6 +21,8 @@ const angleDiff = (a, b) => {
 };
 // Convention du jeu : avant = (-sin yaw, -cos yaw)
 const yawTo = (dx, dz) => Math.atan2(-dx, -dz);
+/** Mode imposteur : elle ne s'en prend pas à lui… sauf s'il a été démasqué. */
+const ignores = (p) => p.impostor && !p.exposed;
 
 export class Enemy {
   constructor(game) {
@@ -84,7 +86,7 @@ export class Enemy {
   shotBy(p, stun = CFG.gun.stun) {
     if (this.fleeing || this.stunT > 0 || this.hitCool > 0) return false;
     this.stunT = stun; this.hitCool = CFG.gun.immune + stun;
-    this.focus = p.impostor ? null : p; this.hideTarget = null; this.suspicion = 0.6;
+    this.focus = ignores(p) ? null : p; this.hideTarget = null; this.suspicion = 0.6;
     this.lastKnown = { x: p.pos.x, z: p.pos.z };
     this.setState(S.INVESTIGATE);
     this.setPath(this.lastKnown);
@@ -100,6 +102,26 @@ export class Enemy {
     if (this.hp > 0 && this.state !== S.REGEN) return false;
     this.startFlee(from);
     return true;
+  }
+
+  /** Appât de l'imposteur (ou casier piégé) : elle vient voir ce point, en changeant d'étage s'il le faut. */
+  lureTo(floor, at) {
+    if (this.fleeing) return;
+    if (floor === this.floor) { this.hear({ x: at.x, z: at.z, radius: 999, type: 'distraction', source: 'world', floor, force: true }); return; }
+    const fls = this.g.levels[floor].flights;
+    if (!fls.length) return;
+    // elle arrive par l'escalier le plus proche du bruit, puis va voir
+    const st = fls.reduce((a, b) => (Math.hypot(a.landing.x - at.x, a.landing.z - at.z) < Math.hypot(b.landing.x - at.x, b.landing.z - at.z) ? a : b));
+    this.pending = { t: 3, floor, at: st.landing, chase: false, goTo: { x: at.x, z: at.z } };
+    this.path = []; this.hideTarget = null;
+  }
+
+  /** Casier piégé qui claque : elle sait qu'il y a quelqu'un dedans et vient l'ouvrir (retenir son souffle ne sauve pas). */
+  checkWardrobe(w) {
+    if (this.fleeing) return;
+    this.hideTarget = w; this.openT = 0; this.sawHide = true;
+    this.setState(S.CHECK_HIDING);
+    this.setPath(w.frontPos);
   }
 
   /** Elle hurle et court vers l'endroit de l'étage le plus éloigné des joueurs (et de celui qui tire). */
@@ -147,9 +169,9 @@ export class Enemy {
   /** Niveau où elle se trouve (pas forcément celui du joueur). */
   get level() { return this.g.levels[this.floor]; }
   /** Joueurs encore "en jeu" sur l'étage où elle se trouve. */
-  get candidates() { return this.g.players.filter((p) => !p.down && !p.escaped && !p.impostor && p.floor === this.floor); } // elle ignore l'imposteur
+  get candidates() { return this.g.players.filter((p) => !p.down && !p.escaped && !ignores(p) && p.floor === this.floor); } // elle ignore l'imposteur (tant qu'il n'est pas démasqué)
   get onPlayerFloor() { return this.candidates.length > 0; }
-  get focusPos() { return (this.focus || this.g.players.find((p) => !p.down && !p.escaped && !p.impostor) || this.g.me).pos; }
+  get focusPos() { return (this.focus || this.g.players.find((p) => !p.down && !p.escaped && !ignores(p)) || this.g.me).pos; }
 
   setState(s) {
     if (this.state === s) return;
@@ -237,7 +259,7 @@ export class Enemy {
     const dx = s.x - this.pos.x, dz = s.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
     const runs = this.level.wallRuns(this.pos.x, this.pos.z, s.x, s.z);
-    const eff = s.radius * this.mul('hearing') * Math.pow(CFG.enemy.wallMuffle, runs);
+    const eff = s.force ? Infinity : s.radius * this.mul('hearing') * Math.pow(CFG.enemy.wallMuffle, runs); // force : appât, elle l'entend toujours
     if (dist > eff) return;
     this.g.lastHeard = { x: s.x, z: s.z, type: s.type, t: this.g.t, dist, eff };
     if (this.state === S.CHASE) {
@@ -370,6 +392,12 @@ export class Enemy {
       this.path = [];
       this.stuckRef = { x: this.pos.x, z: this.pos.z };
       this.awayT = 25 + this.g.rng() * 25;
+      if (pd.goTo) { // attirée par un bruit précis (appât, casier piégé)
+        this.g.events.push({ type: 'enemyArrive', x: this.pos.x, z: this.pos.z, floor: this.floor });
+        this.lastKnown = { x: pd.goTo.x, z: pd.goTo.z }; this.suspicion = 0.5;
+        this.setState(S.INVESTIGATE); this.setPath(this.lastKnown);
+        return;
+      }
       if (this.onPlayerFloor) {
         this.g.events.push({ type: 'enemyArrive', x: this.pos.x, z: this.pos.z, floor: this.floor });
         const fp = this.candidates[0].pos;
@@ -384,7 +412,7 @@ export class Enemy {
     this.awayT -= dt;
     if (this.awayT > 0) return;
     // Elle monte/descend toute seule vers l'étage du joueur, par un escalier au hasard
-    const live = this.g.players.filter((q) => !q.down && !q.escaped && !q.impostor);
+    const live = this.g.players.filter((q) => !q.down && !q.escaped && !ignores(q));
     if (!live.length) { this.awayT = 10; return; }
     const tp = live[Math.floor(this.g.rng() * live.length)];
     const targetFloor = tp.floor;
@@ -414,7 +442,7 @@ export class Enemy {
     if (this.state === S.FLEE || this.state === S.REGEN) { this.stateT += dt; this.updateFlee(dt); return; }
     if (this.hurtT > CFG.enemy.passiveDelay) this.hp = Math.min(CFG.enemy.hp, this.hp + CFG.enemy.passiveRegen * dt);
     if (this.stunT > 0) { this.stunT -= dt; this.speedNow = 0; return; }
-    if (!this.onPlayerFloor) { this.updateAway(dt); return; }
+    if (!this.onPlayerFloor || (this.pending && this.pending.goTo)) { this.updateAway(dt); return; }
     const g = this.g, E = CFG.enemy;
     this.stateT += dt;
     this.speedNow = 0;
@@ -540,7 +568,7 @@ export class Enemy {
     if (this.openT === 0) this.g.events.push({ type: 'wardrobeOpen', wardrobe: w });
     this.openT += dt;
     if (this.openT >= CFG.enemy.wardrobeOpenTime) {
-      const victim = this.g.players.find((q) => q.hidden === w && !q.impostor);
+      const victim = this.g.players.find((q) => q.hidden === w && !ignores(q));
       if (victim && victim.holdingBreath && !this.sawHide) {
         // souffle retenu : elle ne remarque rien et referme
         this.g.events.push({ type: 'wardrobeMiss', pid: victim.id });
@@ -554,7 +582,7 @@ export class Enemy {
 
   /** Elle attrape p : trousse de secours = il se relève et elle est sonnée ; sinon il est à terre (solo : perdu). */
   capture(p) {
-    if (p.impostor) { this.focus = null; return; }
+    if (ignores(p)) { this.focus = null; return; }
     const r = this.g.downPlayer(p);
     this.g.events.push({ type: 'enemyGrab', pid: p.id, res: r });
     this.path = []; this.suspicion = 0; this.focus = null; this.hideTarget = null;

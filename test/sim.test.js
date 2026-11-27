@@ -741,3 +741,78 @@ test('tir : les balles la blessent (fusil à pompe à bout portant ≈ la moiti�
   assert.ok(hit && hit.n >= 4);
   assert.ok(e.hp <= CFG.enemy.hp - 4 * CFG.weapons.shotgun.dmg);
 });
+
+/** Direction dégagée (cases franchissables sur len mètres) depuis p : { x, z, yaw } avec yaw tel que fwd(yaw) = (x, z). */
+function openDir(g, p, len = 7) {
+  const L = g.levelOf(p);
+  for (let k = 0; k < 64; k++) {
+    const yaw = k / 64 * Math.PI * 2, x = -Math.sin(yaw), z = -Math.cos(yaw);
+    let ok = true;
+    for (let d = 0.25; d <= len; d += 0.25) if (!L.passable(L.cellOf(p.pos.x + x * d), L.cellOf(p.pos.z + z * d))) { ok = false; break; }
+    if (ok && L.los(p.pos.x, p.pos.z, p.pos.x + x * len, p.pos.z + z * len)) return { x, z, yaw };
+  }
+  throw new Error('pas de direction dégagée');
+}
+
+test('imposteur : couteau seulement dans le dos ; vu par un témoin = démasqué, elle ne l\'ignore plus', () => {
+  const { g, a, b, imp } = impostorGame(61);
+  a.inv.medkits = 0; a.floor = b.floor = imp.floor;
+  const D = openDir(g, imp, 7);
+  // a juste devant l'imposteur, b à 5 m dans le prolongement (de l'autre côté de a)
+  imp.yaw = D.yaw; a.pos.x = imp.pos.x + D.x; a.pos.z = imp.pos.z + D.z;
+  b.floor = (imp.floor + 1) % g.levels.length; // témoin ailleurs d'abord
+  a.yaw = D.yaw + Math.PI; // a regarde l'imposteur
+  assert.equal(g.stabTarget(imp), null, 'de face : impossible');
+  a.yaw = D.yaw; // a tourne le dos
+  assert.equal(g.stabTarget(imp), a);
+  b.floor = imp.floor; b.pos.x = imp.pos.x + D.x * 5; b.pos.z = imp.pos.z + D.z * 5; b.yaw = D.yaw + Math.PI; // b regarde la scène
+  assert.ok(g.witnesses(imp).includes(b));
+  assert.equal(g.stab(imp), true);
+  assert.equal(imp.exposed, true);
+  assert.ok(g.events.some((e) => e.type === 'exposed' && e.pid === imp.id && e.by === b.id));
+  g.enemy.floor = imp.floor;
+  assert.ok(g.enemy.candidates.includes(imp), 'démasqué : elle le chasse aussi');
+});
+
+test('imposteur : dans le noir, un témoin lointain ne voit rien', () => {
+  const { g, b, imp } = impostorGame(62);
+  b.floor = imp.floor; imp.flashlight = false; b.flashlight = false;
+  const D = openDir(g, imp, 7);
+  b.pos.x = imp.pos.x + D.x * 6; b.pos.z = imp.pos.z + D.z * 6; b.yaw = D.yaw + Math.PI;
+  for (const o of g.players) if (o !== b && o !== imp) o.floor = (imp.floor + 1) % g.levels.length;
+  assert.equal(g.witnesses(imp).length, 0);
+  b.flashlight = true;
+  assert.equal(g.witnesses(imp).length, 1);
+});
+
+test('imposteur : appât (elle va voir, même depuis un autre étage) et casier piégé', () => {
+  const { g, a, imp } = impostorGame(63);
+  const e = g.enemy;
+  e.floor = imp.floor; e.state = S.PATROL;
+  assert.equal(g.lure(imp), true);
+  assert.equal(e.state, S.INVESTIGATE);
+  assert.equal(g.lure(imp), false, 'recharge');
+  // autre étage : elle s'y rend
+  const g2 = impostorGame(64), e2 = g2.g.enemy;
+  e2.floor = (g2.imp.floor + 1) % g2.g.levels.length;
+  assert.equal(g2.g.lure(g2.imp), true);
+  assert.equal(e2.pending.floor, g2.imp.floor);
+  // casier : l'imposteur vise un casier, a s'y cache et reste coincé
+  const L = g.levelOf(a), w = L.wardrobes[0];
+  imp.floor = a.floor; a.floor = imp.floor;
+  for (const o of g.players) if (o !== imp) { o.pos.x = w.x + 30; o.pos.z = w.z; } // personne ne regarde
+  imp.pos.x = w.frontPos.x; imp.pos.z = w.frontPos.z; imp.yaw = Math.atan2(-(w.x - imp.pos.x), -(w.z - imp.pos.z));
+  assert.equal(g.trapWardrobe(imp), true);
+  assert.equal(w.trap, true); assert.ok(!imp.exposed);
+  a.pos.x = w.frontPos.x; a.pos.z = w.frontPos.z; a.yaw = imp.yaw;
+  g.interact(a);
+  assert.equal(a.hidden, w);
+  assert.ok(g.events.some((x) => x.type === 'trap' && x.pid === a.id));
+  assert.equal(w.trap, false);
+  if (e.floor === a.floor) assert.equal(e.hideTarget, w, 'elle vient ouvrir ce casier');
+  g.interact(a);
+  assert.equal(a.hidden, w, 'porte bloquée');
+  g.t += CFG.impostor.trapLock + 0.1;
+  g.interact(a);
+  assert.equal(a.hidden, null);
+});

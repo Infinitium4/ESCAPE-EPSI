@@ -68,7 +68,14 @@ export const CFG = {
   items: { maxBottles: 5, maxBatteries: 3, maxMedkits: 2 },
   revive: { time: 3, reach: 2.2, hp: 1 },
   // mode imposteur (coop 3+) : un joueur tiré au sort empêche les autres de sortir. La Gardienne l'ignore.
-  impostor: { minPlayers: 3, stabRange: 1.7, stabCone: 1.0, stabCooldown: 30, stabNoise: 4 },
+  impostor: {
+    minPlayers: 3, stabRange: 1.7, stabCone: 1.0, stabCooldown: 30, stabNoise: 4,
+    stabBehind: 0.35, // le couteau ne marche que dans le dos : la victime ne regarde pas vers lui (cos de l'angle)
+    lureCooldown: 40, lureRange: 16, // appât : un bruit qu'elle seule entend, là où il vise
+    trapCooldown: 45, maxTraps: 2, trapNoise: 40, trapLock: 5, // casier piégé : claque, bloque la porte, l'attire
+    // témoin : un survivant debout qui le regarde (cône ±50°, ligne de vue). Dans le noir, il faut être tout près.
+    witnessRange: 11, witnessDark: 4, witnessCone: 0.87,
+  },
   gun: { range: 30, noise: 38, stun: 3.5, immune: 9, cooldown: 0.45, ammoMax: 24, pack: 6, radius: 0.5 },
   // true : tout l'arsenal est posé autour du point de départ (pratique pour tester) ; false : caché dans les étages 1 à 3
   startArsenal: false,

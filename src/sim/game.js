@@ -558,7 +558,7 @@ export class Game {
   findInteractable(p = this.me) {
     const L = this.levelOf(p), R = CFG.player.interactRange;
     if (p.down || p.escaped) return null;
-    if (p.hidden) return { kind: 'unhide', label: 'Sortir du casier' };
+    if (p.hidden) return this.t < (p.trappedT || 0) ? { kind: 'stuck', label: 'La porte est bloquée…' } : { kind: 'unhide', label: 'Sortir du casier' };
     const f = fwd(p.yaw);
     const cands = [];
     const consider = (kind, obj, x, z, label, losTarget) => {
@@ -655,10 +655,12 @@ export class Game {
         p.vel.x = p.vel.z = 0;
         this.events.push({ type: 'hide', pid: p.id, wardrobe: w.id, floor: fl, x: p.pos.x, z: p.pos.z, yaw: p.yaw });
         this.emitSound({ x: w.x, z: w.z, radius: CFG.noise.wardrobe, type: 'door', source: 'player', floor: fl, pid: p.id });
+        if (w.trap && !p.impostor) { this.springTrap(p, w, fl); break; }
         this.enemy.onPlayerHid(p, w);
         break;
       }
       case 'unhide': {
+        if (this.t < (p.trappedT || 0)) break; // casier piégé : porte bloquée
         const w = p.hidden;
         p.hidden = null; p.holdingBreath = false;
         p.pos.x = w.exitPos.x; p.pos.z = w.exitPos.z;
@@ -834,10 +836,88 @@ export class Game {
       const dx = o.pos.x - p.pos.x, dz = o.pos.z - p.pos.z, d = Math.hypot(dx, dz);
       if (d > I.stabRange || (d > 0.3 && (dx * f.x + dz * f.z) / d < Math.cos(I.stabCone))) continue;
       if (!L.los(p.pos.x, p.pos.z, o.pos.x, o.pos.z)) continue;
+      if (!o.down && d > 0.3) { // debout : il faut le prendre de dos
+        const of = fwd(o.yaw);
+        if ((-dx * of.x - dz * of.z) / d > CFG.impostor.stabBehind) continue;
+      }
       const score = d + (o.down ? 1 : 0); // un joueur debout d'abord
       if (!best || score < best.score) best = { o, score };
     }
     return best ? best.o : null;
+  }
+
+  /** Survivants qui voient p en ce moment (debout, face à lui, ligne de vue ; dans le noir il faut être tout près). */
+  witnesses(p) {
+    const I = CFG.impostor, L = this.levelOf(p), out = [];
+    if (p.hidden || p.down || p.escaped) return out;
+    for (const o of this.players) {
+      if (o === p || o.impostor || o.down || o.escaped || o.gone || o.floor !== p.floor) continue;
+      const dx = p.pos.x - o.pos.x, dz = p.pos.z - o.pos.z, d = Math.hypot(dx, dz);
+      // lampe éteinte des deux côtés : on ne distingue rien au-delà de quelques mètres
+      const range = p.flashlight || o.flashlight ? I.witnessRange : I.witnessDark;
+      if (d > range) continue;
+      const f = fwd(o.yaw);
+      if (d > 0.8 && (dx * f.x + dz * f.z) / d < I.witnessCone) continue;
+      if (!L.los(o.pos.x, o.pos.z, p.pos.x, p.pos.z)) continue;
+      out.push(o);
+    }
+    return out;
+  }
+
+  /** Vu en train d'agir : tout le monde apprend qui est l'imposteur, et la Gardienne ne l'ignore plus. */
+  expose(p, witness, what) {
+    if (p.exposed) return;
+    p.exposed = true;
+    this.events.push({ type: 'exposed', pid: p.id, name: p.name, by: witness.id, byName: witness.name, what });
+    for (const o of this.players) if (o !== p) this.say(o === witness ? `Tu as vu ${p.name} ${what} ! C'est l'imposteur.` : `${witness.name} a vu ${p.name} ${what} : c'est l'imposteur !`, o);
+    this.say('On t\'a vu… Tu es démasqué. Elle ne t\'ignore plus.', p);
+  }
+
+  /** Une action louche : démasqué si un survivant regarde. */
+  sneaky(p, what) {
+    const w = this.witnesses(p);
+    if (w.length) this.expose(p, w[0], what);
+  }
+
+  /** Appât : un bruit qu'elle seule entend là où il vise (sur son étage), ou elle monte/descend jusqu'à lui. */
+  lure(p) {
+    const I = CFG.impostor;
+    if (!this.impostorMode || !p.impostor || this.state !== 'playing' || p.down || p.escaped) return false;
+    if (this.t < (p.lureT || 0)) return false;
+    p.lureT = this.t + I.lureCooldown;
+    const at = this.throwTarget(p, I.lureRange), e = this.enemy;
+    if (this.mode === 'client') return true;
+    if (e.floor === p.floor) e.lureTo(p.floor, at);
+    else e.lureTo(p.floor, at);
+    return true;
+  }
+
+  /** Piège le casier visé : le prochain survivant qui s'y cache reste coincé, la porte claque et elle accourt. */
+  trapWardrobe(p) {
+    const I = CFG.impostor;
+    if (!this.impostorMode || !p.impostor || this.state !== 'playing' || p.down || p.escaped || p.hidden) return false;
+    if (this.t < (p.trapT || 0)) return false;
+    const tgt = this.findInteractable(p);
+    if (!tgt || tgt.kind !== 'wardrobe' || tgt.obj.trap) return false;
+    const mine = this.levels.flatMap((L) => L.wardrobes).filter((w) => w.trap);
+    if (mine.length >= I.maxTraps) mine[0].trap = false; // le plus ancien saute
+    tgt.obj.trap = true;
+    p.trapT = this.t + I.trapCooldown;
+    this.sneaky(p, 'piéger un casier');
+    return true;
+  }
+
+  springTrap(p, w, fl) {
+    const I = CFG.impostor;
+    w.trap = false;
+    p.trappedT = this.t + I.trapLock;
+    this.events.push({ type: 'trap', pid: p.id, floor: fl, x: w.x, z: w.z });
+    this.say('Le casier était piégé ! La porte est bloquée…', p);
+    // gros bruit : elle sait exactement où chercher
+    this.emitSound({ x: w.x, z: w.z, radius: I.trapNoise, type: 'distraction', source: 'world', floor: fl });
+    if (this.mode === 'client') return;
+    if (this.enemy.floor === fl) this.enemy.checkWardrobe(w);
+    else this.enemy.lureTo(fl, w.frontPos);
   }
 
   /** L'imposteur poignarde : un joueur debout tombe à terre (relevable), un joueur déjà à terre est achevé (définitif). */
@@ -847,6 +927,7 @@ export class Game {
     const o = this.stabTarget(p);
     if (!o) return false;
     p.stabT = this.t + CFG.impostor.stabCooldown;
+    this.sneaky(p, o.down ? 'achever quelqu\'un' : 'poignarder quelqu\'un');
     // pas d'identité dans l'événement : il est diffusé à tout le monde
     this.events.push({ type: 'stab', pid: o.id, floor: o.floor, x: o.pos.x, z: o.pos.z, fin: o.down ? 1 : 0 });
     this.emitSound({ x: o.pos.x, z: o.pos.z, radius: CFG.impostor.stabNoise, type: 'step', source: 'world', floor: o.floor }); // sans pid : rien ne trahit le tueur

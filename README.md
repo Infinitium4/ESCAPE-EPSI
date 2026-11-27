@@ -59,8 +59,12 @@ Armes et munitions sont posées **à plat sur le sol**, n'importe où dans l'éc
 **Mode imposteur** (case à cocher dans le salon, 3 joueurs minimum) : le serveur tire au sort un imposteur ; chacun ne connaît que son propre rôle (une petite ligne grise en bas de l'écran, même aspect pour tous).
 Chacun se réveille **seul, ailleurs dans l'école** (étages différents, loin des autres et d'elle). Tout le monde peut ramasser des armes et tirer sur tout le monde.
 - **Survivants** : chacun pour soi — tu gagnes si **tu** sors vivant.
-- **Imposteur** : il doit empêcher tout le monde de sortir. La Gardienne l'ignore (ça peut le trahir), il ne peut pas passer la porte.
-  `V` = coup de couteau de près, devant soi (30 s de recharge) : un joueur debout tombe à terre (relevable) ; un joueur déjà à terre est **achevé** (plus relevable).
+- **Imposteur** : il doit empêcher tout le monde de sortir. Il ne peut pas passer la porte. Tant qu'il n'est **pas démasqué**, la Gardienne l'ignore.
+  - `V` **couteau**, de près et **dans le dos** uniquement (30 s) : un joueur debout tombe à terre ; un joueur à terre est **achevé**.
+  - `B` **appât** (40 s) : un bruit qu'elle seule entend, là où il vise ; elle change d'étage s'il le faut.
+  - `N` **piéger le casier** visé (45 s, 2 max) : le prochain survivant qui s'y cache reste coincé 5 s, la porte claque et elle vient l'ouvrir.
+  - **Démasqué** s'il poignarde ou piège sous les yeux d'un survivant (face à lui, ligne de vue, 11 m ; 4 m si les deux lampes sont éteintes) :
+    tout le monde l'apprend, son nom passe en rouge et **la Gardienne le chasse aussi**. Son HUD indique en direct s'il est vu.
   Aucune information réseau ne révèle le tueur ; l'imposteur est révélé à la fin. Les survivants peuvent l'abattre (tir ami).
 
 ## Héberger sur une VM
