@@ -10,6 +10,7 @@ export class AudioEngine {
     this.tension = 0;
     this.nextBeat = 0;
     this.nextAmbient = 0;
+    this.nextHum = 6;
     this.nextBreath = 0;
     this.muffle = 0; // 0 = normal, 1 = caché / à terre
   }
@@ -158,6 +159,12 @@ export class AudioEngine {
       const chase = same && state === 'poursuite' ? 1 : 0;
       this.voiceGain.gain.setTargetAtTime((0.1 + near * 0.5 + chase * 0.3) * Math.pow(0.7, occ), t, 0.2);
       this.voiceOcc.frequency.setTargetAtTime(Math.max(300, 9000 * Math.pow(0.45, occ)), t, 0.15);
+    }
+    // la berceuse : elle fredonne pendant sa ronde (on l'entend venir) ; elle se tait quand elle te voit
+    {
+      const same = x.sameFloor !== false;
+      if (same && dist < 24 && !['poursuite', 'fuite', 'se soigne', 'capture'].includes(state) && t >= this.nextHum) { this.hum(); this.nextHum = t + 10 + Math.random() * 9; }
+      if (state === 'poursuite') this.nextHum = Math.max(this.nextHum, t + 6);
     }
     // état du joueur : étouffement quand il est caché / à terre
     const mTarget = x.down ? 1 : x.hidden ? 0.75 : 0;
@@ -404,6 +411,51 @@ export class AudioEngine {
     this.burst(d, { freq: 2200, q: 6, type: 'bandpass', dur: 0.6, vol: 0.5 });
     this.tone(d, { f0: 180, f1: 120, type: 'square', dur: 0.4, vol: 0.25 });
     this.burst(this.verbIn, { freq: 900, dur: 1.2, vol: 0.5 });
+  }
+  /** Berceuse fredonnée, spatialisée sur elle (passe par la même chaîne que sa respiration : murs, distance). */
+  hum() {
+    const ctx = this.ctx, t0 = ctx.currentTime + 0.05;
+    const mel = [[329.6, 0.7], [392, 0.5], [370, 0.5], [329.6, 0.9], [246.9, 0.6], [293.7, 0.6], [329.6, 1.3]];
+    const k = Math.random() < 0.5 ? 1 : 0.943; // parfois un demi-ton plus bas
+    let at = 0;
+    for (const [f, d] of mel) {
+      const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(f * k, t0 + at);
+      const vib = ctx.createOscillator(); vib.frequency.value = 5 + Math.random(); const vg = ctx.createGain(); vg.gain.value = f * 0.014;
+      vib.connect(vg); vg.connect(o.frequency);
+      const g = ctx.createGain(); this.env(g, t0 + at, 0.14, d, 0.22);
+      o.connect(g); g.connect(this.voiceOcc);
+      o.start(t0 + at); vib.start(t0 + at); o.stop(t0 + at + d + 0.4); vib.stop(t0 + at + d + 0.4);
+      at += d * 0.92;
+    }
+  }
+  /** Apparition qui s'évanouit : coup sec dissonant et chuchotement. */
+  ghostSting() {
+    if (!this.ctx) return;
+    const m = this.master;
+    this.tone(m, { f0: 466, f1: 440, type: 'sawtooth', dur: 0.9, vol: 0.12, attack: 0.01 });
+    this.tone(m, { f0: 494, f1: 470, type: 'sawtooth', dur: 0.9, vol: 0.1, attack: 0.01 });
+    this.burst(m, { freq: 3200, q: 1.5, type: 'bandpass', dur: 1.2, vol: 0.18, at: 0.1 });
+    this.burst(this.verbIn, { freq: 900, q: 0.8, type: 'bandpass', dur: 1.6, vol: 0.35 });
+  }
+  /** Survol / clic dans le menu : petit coup sourd (clic) ou frottement à peine audible (survol). */
+  menuTick(click) {
+    if (!this.ctx) return;
+    const m = this.master;
+    if (click) { this.tone(m, { f0: 120, f1: 55, dur: 0.18, vol: 0.25 }); this.burst(m, { freq: 900, q: 2, type: 'bandpass', dur: 0.08, vol: 0.12 }); }
+    else this.burst(m, { freq: 2400, q: 3, type: 'bandpass', dur: 0.05, vol: 0.05 });
+  }
+  /** Alarme incendie : sonnerie stridente (plus faible sur un autre étage). */
+  alarmBell(k = 1) {
+    if (!this.ctx) return;
+    this.tone(this.master, { f0: 960, type: 'square', dur: 0.22, vol: 0.05 * k });
+    this.tone(this.master, { f0: 780, type: 'square', dur: 0.22, vol: 0.05 * k, at: 0.27 });
+  }
+  /** Fracas lointain (elle renverse quelque chose à l'autre bout de l'école). */
+  distantCrash() {
+    if (!this.ctx) return;
+    this.burst(this.verbIn, { freq: 500, dur: 1.4, vol: 0.9 });
+    this.tone(this.master, { f0: 90, f1: 45, type: 'triangle', dur: 0.8, vol: 0.3 });
+    for (let i = 0; i < 5; i++) this.burst(this.verbIn, { freq: 2000 + Math.random() * 2500, q: 3, type: 'bandpass', dur: 0.05, vol: 0.2, at: 0.2 + Math.random() * 0.8 });
   }
   /** Acouphène après une explosion toute proche. */
   ringing(k = 1) {

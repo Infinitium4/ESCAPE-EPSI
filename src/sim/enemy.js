@@ -116,6 +116,27 @@ export class Enemy {
     this.path = []; this.hideTarget = null;
   }
 
+  /** Événement « elle s'éloigne » : elle part vers l'étage le plus éloigné des survivants et y reste un moment. */
+  wander() {
+    const live = this.g.players.filter((p) => !p.down && !p.escaped && !ignores(p));
+    const n = this.g.levels.length;
+    if (n < 2) return false;
+    let best = -1, bd = -1;
+    for (let f = 0; f < n; f++) {
+      if (f === this.floor) continue;
+      const d = live.length ? Math.min(...live.map((p) => Math.abs(p.floor - f))) : 1;
+      if (d > bd) { bd = d; best = f; }
+    }
+    const fls = this.g.levels[best].flights;
+    if (!fls.length) return false;
+    const st = fls[Math.floor(this.g.rng() * fls.length)];
+    this.pending = { t: 2, floor: best, at: st.landing, chase: false, goTo: { x: st.landing.x, z: st.landing.z } };
+    this.path = []; this.hideTarget = null; this.focus = null; this.suspicion = 0;
+    this.awayT = 40; // elle ne revient pas tout de suite
+    this.setState(S.PATROL);
+    return true;
+  }
+
   /** Casier piégé qui claque : elle sait qu'il y a quelqu'un dedans et vient l'ouvrir (retenir son souffle ne sauve pas). */
   checkWardrobe(w) {
     if (this.fleeing) return;
@@ -259,7 +280,8 @@ export class Enemy {
     const dx = s.x - this.pos.x, dz = s.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
     const runs = this.level.wallRuns(this.pos.x, this.pos.z, s.x, s.z);
-    const eff = s.force ? Infinity : s.radius * this.mul('hearing') * Math.pow(CFG.enemy.wallMuffle, runs); // force : appât, elle l'entend toujours
+    let eff = s.force ? Infinity : s.radius * this.mul('hearing') * Math.pow(CFG.enemy.wallMuffle, runs); // force : appât, elle l'entend toujours
+    if (s.source === 'player' && this.g.alarm) eff *= CFG.events.alarmHearing; // l'alarme couvre les pas
     if (dist > eff) return;
     this.g.lastHeard = { x: s.x, z: s.z, type: s.type, t: this.g.t, dist, eff };
     if (this.state === S.CHASE) {

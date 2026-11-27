@@ -2,8 +2,10 @@
 // Le rendu lit cet état et lui envoie des entrées ; le serveur Node fait tourner exactement ce même code.
 import { CFG, DIFFICULTY } from './config.js';
 import { Building } from './building.js';
-import { WALL_H } from './level.js';
+import { WALL_H, CS } from './level.js';
+const CS_HALF = CS / 2;
 import { Enemy } from './enemy.js';
+import { NOTES } from './notes.js';
 
 const fwd = (yaw) => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) });
 const right = (yaw) => ({ x: Math.cos(yaw), z: -Math.sin(yaw) });
@@ -47,6 +49,7 @@ export class Game {
     this.power = false;
     this.items = [];
     this.rage = 0; // 0..3 : monte à chaque étape franchie (courant, clé, porte)
+    this.nextEventT = CFG.events.first; this.lastEvent = null; this.alarm = null; // directeur d'événements
     this.players = [];
     const sf = this.building.startFloor, sl = this.levels[sf];
     for (let i = 0; i < players; i++) {
@@ -129,7 +132,7 @@ export class Game {
       for (let i = 0; i < CFG.quest.fuses; i++) add('fuse', take(upper));
       for (const room of ['BDE', 'Mydil', 'Studio TV']) add('usb', take((s) => s.room === room) || take(upper));
     }
-    for (let i = 0; i < 4; i++) add('battery', take(() => true));
+    for (let i = 0; i < 6; i++) add('battery', take(() => true));
     for (let i = 0; i < 4; i++) add('bottle', take(() => true));
     for (let i = 0; i < 2; i++) add('medkit', take(() => true));
     for (let i = 0; i < 5; i++) add('ammo', anywhere());
@@ -142,6 +145,7 @@ export class Game {
       // armes et munitions : réparties au hasard dans toute l'école (jamais à côté du départ)
       for (const k of heavy) add(k, anywhere());
     }
+    this.placeNotes();
     const k = this.items.find((x) => x.kind === 'key');
     // un seul emplacement de repli si le plan n'a aucun point de clé (tests à un étage)
     this.key = k || { kind: 'key', floor: 0, x: 0, z: 0, taken: true };
@@ -149,6 +153,29 @@ export class Game {
 
   /** Chacun se réveille seul, ailleurs dans l'école : étages différents si possible, loin des autres et d'elle.
    *  Déterministe (graine partagée) : le serveur et les clients obtiennent les mêmes positions. */
+  /** Notes punaisées sur des murs, réparties sur les étages (jamais ramassées : on les lit). */
+  placeNotes() {
+    const rng = this.rng, cells = this.floorCells(), out = [];
+    const order = NOTES.map((_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    for (const n of order) {
+      for (let tries = 0; tries < 60; tries++) {
+        const c = cells[Math.floor(rng() * cells.length)];
+        if (!c || out.some((o) => o.floor === c.floor && Math.hypot(o.x - c.x, o.z - c.z) < 10)) continue;
+        if (this.items.some((it) => it.floor === c.floor && Math.hypot(it.x - c.x, it.z - c.z) < 1.5)) continue;
+        const L = this.levels[c.floor], cc = L.cellOf(c.x), cr = L.cellOf(c.z);
+        const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dc, dr]) => L.at(cc + dc, cr + dr) === '#');
+        if (!dirs.length) continue;
+        const [dc, dr] = dirs[Math.floor(rng() * dirs.length)];
+        // sur la face du mur, un peu en retrait dans la case (normale = vers la pièce)
+        const wx = L.cx(cc) + dc * (CS_HALF - 0.06), wz = L.cz(cr) + dr * (CS_HALF - 0.06);
+        out.push({ floor: c.floor, x: wx, z: wz });
+        this.items.push({ id: this.items.length, kind: 'note', n, floor: c.floor, x: wx, z: wz, nx: -dc, nz: -dr, room: '', taken: false });
+        break;
+      }
+    }
+  }
+
   /** Toutes les cases de sol libres (hors escaliers), en coordonnées monde. */
   floorCells() {
     // seulement ce qu'on atteint depuis le départ sans clé (rien derrière la porte d'entrée verrouillée, ni dehors)
@@ -197,6 +224,130 @@ export class Game {
       p.floor = s.floor; p.pos.x = s.x; p.pos.z = s.z; p.yaw = rng() * Math.PI * 2;
       this.say(`Tu te réveilles seul${s.room ? ` (${s.room})` : ''}… La sortie est au rez-de-chaussée. Sors vivant.`, p);
     });
+  }
+
+  // ---------- guidage ----------
+  /** Prochaine chose à faire pour p, avec sa position ; si c'est à un autre étage, l'escalier à prendre. null = rien à guider. */
+  guide(p = this.me) {
+    if (p.down || p.escaped) return null;
+    const B = this.building, q = (id) => this.quest(id);
+    const cost = (o) => Math.hypot(o.x - p.pos.x, o.z - p.pos.z) + Math.abs(o.floor - p.floor) * 40;
+    const nearest = (list) => list.reduce((a, b) => (!a || cost(b) < cost(a) ? b : a), null);
+    const loose = (k) => this.items.filter((i) => i.kind === k && !i.taken);
+    const holder = (pred) => this.players.find((o) => o !== p && !o.escaped && !o.dead && pred(o));
+    const at = (label, floor, x, z) => ({ label, floor, x, z });
+    const panelF = this.levels.findIndex((L) => L.panel);
+    const panel = panelF >= 0 ? at('Baie de brassage', panelF, this.levels[panelF].panel.x, this.levels[panelF].panel.z) : null;
+    let tgt = null;
+    const power = q('power');
+    if (power && !power.done) {
+      if (p.inv.fuses > 0) tgt = panel;
+      else {
+        const f = nearest(loose('fuse'));
+        const h = !f && holder((o) => o.inv.fuses > 0);
+        tgt = f ? at('Fusible', f.floor, f.x, f.z) : h ? at(`${h.name} a un fusible`, h.floor, h.pos.x, h.pos.z) : panel;
+      }
+    } else if (q('key') && !q('key').done && !p.hasKey) {
+      const k = loose('key')[0], h = !k && holder((o) => o.hasKey);
+      tgt = k ? at("Clé de l'entrée", k.floor, k.x, k.z) : h ? at(`${h.name} a la clé`, h.floor, h.pos.x, h.pos.z) : null;
+    } else {
+      const ex = this.exitSpot();
+      if (ex) tgt = at('Sortie', ex.floor, ex.x, ex.z);
+    }
+    if (!tgt) return null;
+    if (tgt.floor === p.floor) return tgt;
+    // autre étage : l'escalier le plus proche qui va dans le bon sens
+    const up = tgt.floor > p.floor, L = this.levelOf(p);
+    const fl = L.flights.filter((f) => f.up === up && B.partner(p.floor, f))
+      .map((f) => ({ f, x: f.cells.reduce((s, c) => s + L.cx(c.c), 0) / f.cells.length, z: f.cells.reduce((s, c) => s + L.cz(c.r), 0) / f.cells.length }))
+      .reduce((a, b) => (!a || Math.hypot(b.x - p.pos.x, b.z - p.pos.z) < Math.hypot(a.x - p.pos.x, a.z - p.pos.z) ? b : a), null);
+    if (!fl) return tgt;
+    return { label: `${tgt.label} · ${B.names[tgt.floor]}`, floor: p.floor, x: fl.x, z: fl.z, stairs: up ? 'up' : 'down', final: tgt };
+  }
+
+  /** Centre des cases de sortie (devant la porte d'entrée). */
+  exitSpot() {
+    if (this._exit !== undefined) return this._exit;
+    const f = this.building.exitFloor, L = this.levels[f];
+    let n = 0, x = 0, z = 0;
+    for (let r = 0; r < L.h; r++) for (let c = 0; c < L.w; c++) if (L.at(c, r) === 'X') { n++; x += L.cx(c); z += L.cz(r); }
+    this._exit = n ? { floor: f, x: x / n, z: z / n } : null;
+    return this._exit;
+  }
+
+  // ---------- directeur d'événements ----------
+  /** Toutes les ~1 min 15, il se passe quelque chose : aide (ravitaillement, indice, elle s'éloigne, alarme) ou menace (elle flaire quelqu'un, lampes). */
+  updateDirector(dt) {
+    if (this.alarm && this.t > this.alarm.until) { this.alarm = null; this.events.push({ type: 'worldEvent', kind: 'alarmEnd', text: "L'alarme s'est tue." }); }
+    this.nextEventT -= dt;
+    if (this.nextEventT > 0) return;
+    const E = CFG.events;
+    this.nextEventT = E.min + this.rng() * (E.max - E.min);
+    const W = [['supply', 3], ['reveal', 3], ['away', 2], ['alarm', 2], ['hunt', 2], ['flicker', 1]].filter(([k]) => k !== this.lastEvent);
+    let r = this.rng() * W.reduce((s, [, w]) => s + w, 0), kind = W[0][0];
+    for (const [k, w] of W) { if ((r -= w) <= 0) { kind = k; break; } }
+    if (this.triggerEvent(kind)) this.lastEvent = kind;
+  }
+
+  /** Déclenche un événement (aussi utilisé par les tests). Renvoie false s'il n'a pas pu avoir lieu. */
+  triggerEvent(kind) {
+    const live = this.players.filter((p) => !p.down && !p.escaped && !p.gone);
+    const surv = live.filter((p) => !p.impostor);
+    if (!live.length) return false;
+    const pick = (list) => list[Math.floor(this.rng() * list.length)];
+    const names = this.building.names, e = this.enemy;
+    const ev = (o) => this.events.push({ type: 'worldEvent', kind, ...o });
+    const roomNear = (f, x, z) => { let best = null, bd = 8; for (const s of this.levels[f].spots) { const d = Math.hypot(s.x - x, s.z - z); if (s.room && d < bd) { bd = d; best = s.room; } } return best; };
+    switch (kind) {
+      case 'supply': { // caisse de secours : pile, munitions, trousse, à quelques salles d'un joueur
+        const who = pick(surv.length ? surv : live);
+        const cells = this.floorCells().filter((c) => c.floor === who.floor);
+        const ok = cells.filter((c) => { const d = Math.hypot(c.x - who.pos.x, c.z - who.pos.z); return d > 8 && d < 30; });
+        const c = pick(ok.length ? ok : cells);
+        if (!c) return false;
+        ['battery', 'ammo', 'medkit'].forEach((k, i) => {
+          const a = i * 2.1;
+          this.items.push({ id: this.items.length, kind: k, floor: c.floor, x: c.x + Math.cos(a) * 0.4, z: c.z + Math.sin(a) * 0.4, room: '', taken: false, moved: true, spawned: true });
+        });
+        const room = roomNear(c.floor, c.x, c.z);
+        ev({ floor: c.floor, x: c.x, z: c.z, text: `Un casier de secours s'est ouvert · ${names[c.floor]}${room ? ` (${room})` : ''} : pile, munitions, trousse.` });
+        return true;
+      }
+      case 'reveal': { // indice : où est la prochaine pièce manquante
+        const want = this.quest('power') && !this.quest('power').done ? 'fuse' : 'key';
+        const it = pick(this.items.filter((i) => i.kind === want && !i.taken));
+        if (!it) return false;
+        const room = roomNear(it.floor, it.x, it.z);
+        ev({ floor: it.floor, x: it.x, z: it.z, text: `${want === 'fuse' ? 'Un grésillement électrique… un fusible' : 'Un tintement de clés… la clé'} est au ${names[it.floor]}${room ? `, près de ${room}` : ''}.` });
+        return true;
+      }
+      case 'away': { // elle part à l'autre bout de l'école
+        if (e.fleeing || !e.wander()) return false;
+        ev({ floor: e.pending ? e.pending.floor : e.floor, text: 'Un fracas, très loin… elle s\'éloigne. Profites-en.' });
+        return true;
+      }
+      case 'alarm': { // alarme incendie : elle y court, et le vacarme couvre vos pas
+        const f = Math.floor(this.rng() * this.levels.length), cells = this.floorCells().filter((c) => c.floor === f), c = pick(cells);
+        if (!c) return false;
+        this.alarm = { floor: f, x: c.x, z: c.z, until: this.t + CFG.events.alarm };
+        if (!e.fleeing) e.lureTo(f, c);
+        ev({ floor: f, x: c.x, z: c.z, text: `ALARME INCENDIE · ${names[f]} — elle y va, et le vacarme couvre vos pas.` });
+        return true;
+      }
+      case 'hunt': { // elle flaire un survivant
+        if (e.fleeing || !surv.length) return false;
+        const who = pick(surv);
+        e.lureTo(who.floor, who.pos);
+        if (e.floor === who.floor) e.suspicion = Math.max(e.suspicion, 0.6);
+        this.say('Elle t\'a flairé… elle arrive. Cache-toi !', who);
+        ev({ pid: who.id, floor: who.floor, text: 'Elle a flairé l\'un de vous…' });
+        return true;
+      }
+      case 'flicker': // toutes les lampes grésillent quelques secondes
+        ev({ until: this.t + 6, text: 'Les lampes grésillent…' });
+        return true;
+      default: return false;
+    }
   }
 
   /** n emplacements libres autour du départ (cases praticables, hors escaliers et portes), du plus proche au plus loin. */
@@ -316,6 +467,7 @@ export class Game {
       this.enemy.update(dt);
       this.updateRevive(dt);
       for (const p of this.players) this.updateBreath(p, dt);
+      this.updateDirector(dt);
       this.updateEndConditions();
     }
     for (const p of this.players) {
@@ -570,11 +722,11 @@ export class Game {
       cands.push({ kind, obj, label, d });
     };
     const W = CFG.weapons;
-    const LABEL = { key: "Prendre la clé de l'entrée", fuse: 'Prendre un fusible', usb: 'Prendre la clé USB', battery: 'Prendre une pile', bottle: 'Prendre une bouteille', medkit: 'Prendre une trousse de secours', pistol: 'Prendre le pistolet', ammo: 'Prendre des munitions (pistolet)',
+    const LABEL = { note: 'Lire la note', key: "Prendre la clé de l'entrée", fuse: 'Prendre un fusible', usb: 'Prendre la clé USB', battery: 'Prendre une pile', bottle: 'Prendre une bouteille', medkit: 'Prendre une trousse de secours', pistol: 'Prendre le pistolet', ammo: 'Prendre des munitions (pistolet)',
       shotgun: 'Prendre le fusil à pompe', rifle: 'Prendre le M4', shells: 'Prendre des cartouches', rifleAmmo: 'Prendre un chargeur de M4', grenade: 'Prendre une grenade', c4: 'Prendre une charge de C4' };
     const FULL = { ammo: ['ammo', W.pistol.max], shells: ['shells', W.shotgun.max], rifleAmmo: ['rifle', W.rifle.max], grenade: ['grenades', W.grenade.max], c4: ['c4', W.c4.max],
       battery: ['batteries', CFG.items.maxBatteries], bottle: ['bottles', CFG.items.maxBottles], medkit: ['medkits', CFG.items.maxMedkits] };
-    for (const it of this.items) if (!it.taken && it.floor === p.floor && !(FULL[it.kind] && p.inv[FULL[it.kind][0]] >= FULL[it.kind][1])) consider(it.kind === 'key' ? 'key' : 'item', it, it.x, it.z, LABEL[it.kind] || 'Prendre');
+    for (const it of this.items) if (!it.taken && it.floor === p.floor && !(FULL[it.kind] && p.inv[FULL[it.kind][0]] >= FULL[it.kind][1])) consider(it.kind === 'key' ? 'key' : it.kind === 'note' ? 'note' : 'item', it, it.x, it.z, LABEL[it.kind] || 'Prendre');
     if (L.panel) {
       const q = this.quest('power');
       const near = { x: L.panel.x, z: L.panel.z + 0.0 };
@@ -605,6 +757,7 @@ export class Game {
     const L = this.levelOf(p), fl = p.floor;
     switch (tgt.kind) {
       case 'item': case 'key': this.pickItem(p, tgt.obj); break;
+      case 'note': this.events.push({ type: 'read', pid: p.id, n: tgt.obj.n }); break; // on la lit, elle reste au mur
       case 'panel': {
         if (p.inv.fuses <= 0) { this.say('Il te faut un fusible.', p); this.events.push({ type: 'locked', pid: p.id }); break; }
         p.inv.fuses--;

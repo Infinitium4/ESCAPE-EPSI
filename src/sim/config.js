@@ -62,9 +62,9 @@ export const CFG = {
   // Retenir son souffle dans un casier (Espace)
   breath: { max: 6, regen: 0.6, gaspNoise: 6, gaspLock: 2.5, breatheNoise: 2.4, breatheEvery: 1.3, breatheNear: 5 },
   // Montée en tension : chaque étape franchie (courant, clé, porte) la rend plus dangereuse
-  rage: { chase: 0.06, hearing: 0.12, vision: 0.05, finaleDelay: 5 },
+  rage: { chase: 0.04, hearing: 0.08, vision: 0.04, finaleDelay: 6 },
   bottle: { range: 10, speed: 14 },
-  flashlight: { drain: 1 / 140, low: 0.2, batteryGain: 0.6, range: 20 }, // une pile dure ~2 min 20 de lampe allumée ; portée max 20 m (moins quand la pile faiblit)
+  flashlight: { drain: 1 / 170, low: 0.2, batteryGain: 0.65, range: 20 }, // une pile dure ~2 min 50 de lampe allumée ; portée max 20 m (moins quand la pile faiblit)
   items: { maxBottles: 5, maxBatteries: 3, maxMedkits: 2 },
   revive: { time: 3, reach: 2.2, hp: 1 },
   // mode imposteur (coop 3+) : un joueur tiré au sort empêche les autres de sortir. La Gardienne l'ignore.
@@ -87,13 +87,15 @@ export const CFG = {
     grenade: { slot: 4, name: 'Grenade', ammo: 'grenades', max: 3, pack: 1, cooldown: 1.1, throwRange: 13, speed: 11, fuse: 2.3, blast: 5.5, stun: 7, lethal: 2.6, noise: 60, dmg: 55 },
     c4: { slot: 5, name: 'C4', ammo: 'c4', max: 2, pack: 1, cooldown: 0.6, blast: 6.5, stun: 8, lethal: 3, noise: 70, dmg: 75 },
   },
-  quest: { fuses: 3, powerNoise: 40 },
+  quest: { fuses: 2, powerNoise: 40 },
+  // directeur d'événements : quelque chose se passe dans l'école à intervalles irréguliers
+  events: { first: 45, min: 55, max: 95, alarm: 22, alarmHearing: 0.35 },
 };
 
 // Presets de difficulté : multiplicateurs appliqués à l'ennemie.
 export const DIFFICULTY = {
-  facile: { vision: 0.8, hearing: 0.8, chase: 0.9, lose: 0.8 },
-  normal: { vision: 1, hearing: 1, chase: 1, lose: 1 },
+  facile: { vision: 0.75, hearing: 0.75, chase: 0.85, lose: 0.7 },
+  normal: { vision: 0.9, hearing: 0.9, chase: 0.93, lose: 0.85 },
   cauchemar: { vision: 1.2, hearing: 1.25, chase: 1.05, lose: 1.3 },
 };
 

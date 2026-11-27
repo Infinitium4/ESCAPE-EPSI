@@ -10,7 +10,9 @@ import { Net } from './net.js';
 import { ViewModel } from './render/viewmodel.js';
 import { Post } from './render/post.js';
 import { Dust } from './render/dust.js';
-import { SKIN, normSkin } from './sim/skins.js';
+import { normSkin, randomSkin } from './sim/skins.js';
+import { SkinEditor } from './render/skinEditor.js';
+import { NOTES } from './sim/notes.js';
 
 const domCache = Object.create(null);
 const $ = (id) => domCache[id] || (domCache[id] = document.getElementById(id)); // le HUD lit ~30 éléments par image
@@ -52,13 +54,19 @@ const world = new World();
 scene.add(world.group);
 const enemyMesh = new EnemyMesh();
 scene.add(enemyMesh.group);
+// apparition : une silhouette au bout du couloir, qui s'évanouit quand on la regarde (seulement pour soi)
+const ghost = new EnemyMesh(); ghost.group.visible = false; scene.add(ghost.group);
+// pâleur spectrale (seulement l'apparition) : elle se détache à peine du noir, les yeux luisent
+ghost.group.traverse((o) => { if (o.isMesh && o.material && o.material.emissive) { o.material = o.material.clone(); o.material.emissive.setHex(0x1c2026); o.material.emissiveIntensity = 1.6; } });
+if (ghost.eyeMat) { ghost.eyeMat.color.setHex(0xff3020); }
+let ghostT = 110 + Math.random() * 80, ghostOn = null;
 const audio = new AudioEngine();
 const dust = new Dust();
 scene.add(dust.points);
 const avatars = new Avatars(scene);
 
 // ---------------------------------------------------------------- réglages / qualité
-const settings = { sens: 1, bob: true, quality: 'auto', difficulty: 'normal' };
+const settings = { sens: 1, bob: true, hud: true, quality: 'auto', difficulty: 'normal' };
 const maxDpr = Math.min(window.devicePixelRatio || 1, 2);
 let pixelRatio = Math.min(maxDpr, 1.5);
 function applyQuality() {
@@ -95,7 +103,7 @@ function adaptResolution(frameMs) { // résolution dynamique : garde ~60 fps sur
 const vm = new ViewModel(renderer);
 let flashBoost = 0;
 const post = new Post(renderer, scene, camera, vm.scene, vm.camera);
-let blastT = 0, lagYaw = 0, lagPitch = 0, fov = 74, hurtT = 0, recoil = 0, camKick = 0, shake = 0;
+let nearDim = 1, lean = 0, flickerUntil = 0, alarmBellT = 0, blastT = 0, lagYaw = 0, lagPitch = 0, fov = 74, hurtT = 0, recoil = 0, camKick = 0, shake = 0;
 // un coup de feu éclaire le couloir un instant (au tireur) ; traçante et impact sont gérés par world.fx
 const shotLight = new THREE.PointLight(0xffb060, 0, 12, 2); scene.add(shotLight);
 scene.add(world.fx.group);
@@ -138,9 +146,12 @@ function startGame(existing) {
   settings.quality = $('optQual').value;
   settings.sens = parseFloat($('optSens').value);
   settings.bob = $('optBob').checked;
+  settings.hud = $('optHud').checked;
   audio.setVolume(parseFloat($('optVol').value));
   applyQuality();
   game = existing || new Game({ difficulty: settings.difficulty });
+  menu = null; closePanels(); ghost.group.visible = false;
+  camera.fov = fov; camera.updateProjectionMatrix();
   avatars.clear();
   world.build(game);
   yaw = game.me.yaw; pitch = 0; eye = CFG.player.eye; deadT = 0; acc = 0;
@@ -162,44 +173,19 @@ $('netName').value = savedName;
 $('netUrl').value = (location.protocol === 'http:' || location.protocol === 'https:') ? location.host : 'localhost:3000';
 function normUrl(v) { v = v.trim(); if (!v) return defaultUrl(); if (!/^wss?:\/\//.test(v)) v = `ws://${v}`; return v; }
 
-// ---- apparence (skin) : choisie dans le menu, gardée dans le navigateur, envoyée au serveur ----
-let skin = normSkin((() => { try { return JSON.parse(localStorage.getItem('lg-skin')); } catch (e) { return null; } })(), Math.floor(Math.random() * 8));
+// ---- apparence : atelier de personnage, gardée dans le navigateur, envoyée au serveur ----
+let skin = normSkin((() => { try { return JSON.parse(localStorage.getItem('lg-skin')); } catch (e) { return null; } })() || randomSkin());
 const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
-function drawSkin() {
-  const x = $('skinPrev').getContext('2d'), top = hex(SKIN.tops[skin.top]), tone = hex(SKIN.tones[skin.tone]);
-  x.clearRect(0, 0, 64, 96);
-  x.fillStyle = hex(SKIN.legs[skin.legs]); x.fillRect(22, 60, 9, 32); x.fillRect(33, 60, 9, 32);
-  x.fillStyle = top; x.fillRect(18, 30, 28, 32); x.fillRect(11, 32, 7, 26); x.fillRect(46, 32, 7, 26);
-  x.fillStyle = tone; x.fillRect(11, 58, 7, 6); x.fillRect(46, 58, 7, 6);
-  x.beginPath(); x.arc(32, 19, 10, 0, Math.PI * 2); x.fill();
-  if (skin.hat === 1) { x.fillStyle = top; x.beginPath(); x.arc(32, 16, 10.5, Math.PI, 0); x.fill(); x.fillRect(32, 14, 14, 3); }
-  else if (skin.hat === 2) { x.fillStyle = top; x.beginPath(); x.arc(32, 17, 11, Math.PI, 0); x.fill(); x.fillRect(21, 15, 22, 4); x.fillStyle = '#e8e6e0'; x.beginPath(); x.arc(32, 5, 3, 0, Math.PI * 2); x.fill(); }
-  else if (skin.hat === 3) { x.strokeStyle = top; x.lineWidth = 4; x.beginPath(); x.arc(32, 19, 12, Math.PI * 0.8, Math.PI * 2.2); x.stroke(); }
-  else if (skin.hat === 4) { x.fillStyle = '#e9e4d6'; x.beginPath(); x.ellipse(32, 20, 8.5, 10, 0, 0, Math.PI * 2); x.fill(); x.fillStyle = '#050505'; x.fillRect(27, 16, 3, 3); x.fillRect(34, 16, 3, 3); }
-}
-function buildSkinUI() {
-  const o = $('skinOpts'); o.innerHTML = '';
-  const row = (label, list, key) => {
-    const d = document.createElement('div'); d.className = 'sw'; d.append(label);
-    list.forEach((c, i) => { const b = document.createElement('button'); b.style.background = hex(c); b.className = skin[key] === i ? 'on' : ''; b.title = label; b.onclick = () => { skin[key] = i; saveSkin(); }; d.append(b); });
-    o.append(d);
-  };
-  row('Haut ', SKIN.tops, 'top'); row('Bas ', SKIN.legs, 'legs'); row('Peau ', SKIN.tones, 'tone');
-  const d = document.createElement('div'); d.className = 'sw'; d.append('Tête ');
-  const sel = document.createElement('select');
-  SKIN.hats.forEach((h, i) => { const op = document.createElement('option'); op.value = i; op.textContent = h; sel.append(op); });
-  sel.value = skin.hat; sel.onchange = () => { skin.hat = +sel.value; saveSkin(); };
-  d.append(sel); o.append(d);
-  drawSkin();
-}
-function saveSkin() { try { localStorage.setItem('lg-skin', JSON.stringify(skin)); } catch (e) { /* rien */ } buildSkinUI(); }
-buildSkinUI();
+new SkinEditor({ canvas: $('skinCanvas'), tabs: $('skinTabs'), body: $('skinBody'), panel: $('p-look'), randBtn: $('skinRand'), resetBtn: $('skinReset') }, skin, (s) => {
+  skin = s;
+  try { localStorage.setItem('lg-skin', JSON.stringify(s)); } catch (e) { /* rien */ }
+});
 
 function renderLobby(m) {
   const ul = $('lobbyList'); ul.innerHTML = '';
   m.players.forEach((pl) => {
     const li = document.createElement('li'), sw = document.createElement('i');
-    sw.style.background = hex(SKIN.tops[normSkin(pl.skin, pl.id).top]);
+    sw.style.background = hex(normSkin(pl.skin, pl.id).topColor);
     li.append(sw, pl.name + (pl.id === net.id ? '  (toi)' : '')); if (pl.id === net.id) li.className = 'me'; ul.appendChild(li);
   });
   const first = m.players[0] && m.players[0].id === net.id;
@@ -220,7 +206,7 @@ async function joinCoop() {
       onStart: (g) => { settings.difficulty = 'normal'; startGame(g); lock(); showRole(g); },
       onAbilityFail: (a) => banner({ lure: 'Appât pas prêt', trap: 'Vise un casier libre' }[a] || '', 1200),
       onError: (msg) => { $('netErr').textContent = msg; show('lobby', false); show('start', true); },
-      onClose: () => { if (net) { net = null; game = null; mode = 'menu'; for (const id of ['lobby', 'pause', 'dead', 'won']) show(id, false); $('hud').classList.remove('on'); show('start', true); $('netErr').textContent = 'Connexion au serveur perdue.'; document.exitPointerLock?.(); } },
+      onClose: () => { if (net) { net = null; goMenu(); $('netErr').textContent = 'Connexion au serveur perdue.'; } },
     });
     await net.connect(normUrl($('netUrl').value), name, skin);
     show('start', false); show('lobby', true);
@@ -230,6 +216,93 @@ function leaveToLobby() {
   mode = 'menu'; game = null; $('hud').classList.remove('on'); $('redflash').style.opacity = 0;
   for (const id of ['pause', 'dead', 'won']) show(id, false);
   show('lobby', true); document.exitPointerLock?.();
+  enterMenu();
+}
+/** Retour au menu principal (depuis la pause, la mort, la victoire ou une déconnexion). */
+function goMenu() {
+  if (net) { const n = net; net = null; n.close(); }
+  mode = 'menu'; game = null; $('hud').classList.remove('on'); $('redflash').style.opacity = 0; $('downed').style.display = 'none';
+  for (const id of ['lobby', 'pause', 'dead', 'won']) show(id, false);
+  show('start', true); document.exitPointerLock?.();
+  enterMenu();
+}
+document.querySelectorAll('.toMenu').forEach((b) => { b.onclick = goMenu; });
+
+// ---------------------------------------------------------------- menu principal : panneaux + scène vivante
+function closePanels() { $('start').classList.remove('wideopen'); document.querySelectorAll('.panel.open').forEach((p) => p.classList.remove('open')); document.querySelectorAll('.mi.active').forEach((b) => b.classList.remove('active')); }
+document.querySelectorAll('.mi[data-panel]').forEach((b) => {
+  b.onclick = () => {
+    const p = $(b.dataset.panel), was = p.classList.contains('open');
+    closePanels();
+    if (!was) { p.classList.add('open'); b.classList.add('active'); $('start').classList.toggle('wideopen', p.classList.contains('wide')); }
+    audio.menuTick?.(true);
+  };
+});
+document.querySelectorAll('.panel .back').forEach((b) => { b.onclick = () => { closePanels(); audio.menuTick?.(true); }; });
+document.querySelectorAll('.mi, .back, .btn').forEach((b) => b.addEventListener('mouseenter', () => audio.menuTick?.(false)));
+// le son ne peut démarrer qu'après un geste de l'utilisateur
+document.addEventListener('pointerdown', () => audio.start(), { once: true });
+let menuMouse = { x: 0, y: 0 };
+document.addEventListener('mousemove', (e) => { if (!game) { menuMouse.x = e.clientX / innerWidth - 0.5; menuMouse.y = e.clientY / innerHeight - 0.5; } });
+
+/** Derrière le menu : un couloir de l'école, et elle, au bout. À chaque coupure de lumière, elle est plus près. */
+let menu = null;
+function enterMenu() {
+  const g = new Game({ difficulty: 'normal' });
+  world.build(g); avatars.clear(); ghost.group.visible = false;
+  const L = g.level;
+  let best = null;
+  for (let r = 0; r < L.h; r++) for (let c = 0; c < L.w; c++) {
+    if (L.at(c, r) !== '.' || !L.passable(c, r)) continue;
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      let n = 0;
+      while (n < 9 && L.passable(c + dc * (n + 1), r + dr * (n + 1)) && !L.blocksSight(c + dc * (n + 1), r + dr * (n + 1)) && !L.flightAt(c + dc * (n + 1), r + dr * (n + 1))) n++;
+      // un vrai couloir : murs des deux côtés au départ
+      const walls = L.at(c + dr, r + dc) === '#' && L.at(c - dr, r - dc) === '#';
+      const score = n + (walls ? 3 : 0);
+      if (!best || score > best.score) best = { c, r, dc, dr, n, score };
+    }
+  }
+  const x = L.cx(best.c), z = L.cz(best.r);
+  menu = { g, x, z, dx: best.dc, dz: best.dr, yaw: Math.atan2(-best.dc, -best.dr), max: Math.min(8.5, best.n * 2 - 0.5), dist: 0, t: 0, jumpT: 4, black: 0, jumped: true,
+    fake: { pos: { x: 0, z: 0 }, yaw: 0, state: 'patrouille', speedNow: 0, stunT: 0, suspicion: 0, floor: g.floor } };
+  menu.dist = menu.max;
+  // dans le menu : sa version pâle aux yeux rouges (celle des apparitions), qu'on distingue dans le noir
+  enemyMesh.group.visible = false; ghost.group.visible = true;
+}
+function updateMenu(dt) {
+  const m = menu; m.t += dt;
+  // caméra : on respire, on tremble un peu, la souris fait tourner la tête
+  camera.position.set(m.x, 1.6 + Math.sin(m.t * 1.4) * 0.012, m.z);
+  camera.rotation.set(-0.03 - menuMouse.y * 0.06 + Math.sin(m.t * 0.7) * 0.006, m.yaw - menuMouse.x * 0.16, Math.sin(m.t * 0.5) * 0.008);
+  if (camera.fov !== 70) { camera.fov = 70; camera.updateProjectionMatrix(); }
+  // elle approche par à-coups, dans le noir
+  m.jumpT -= dt;
+  if (m.jumpT <= 0 && m.black <= 0) { m.black = 0.45; m.jumped = false; }
+  let on = true;
+  if (m.black > 0) {
+    m.black -= dt; on = false;
+    if (!m.jumped && m.black < 0.25) {
+      m.jumped = true;
+      const close = m.dist < 4.5;
+      m.dist = close ? m.max : m.dist - 1.8 - Math.random() * 0.8;
+      m.jumpT = close ? 5 : 3.5 + Math.random() * 3.5;
+      if (audio.ctx) { if (close) audio.ghostSting(); else audio.heartbeat(0.5); }
+    }
+  }
+  const f = 0.85 + (Math.random() < 0.04 ? -0.6 * Math.random() : 0); // grésille
+  flash.visible = hot.visible = on;
+  flash.intensity = FLASH_I * f; hot.intensity = FLASH_I * 0.7 * f;
+  flash.distance = CFG.flashlight.range; hot.distance = CFG.flashlight.range * 0.8;
+  flash.target.position.set(Math.sin(m.t * 0.9) * 0.25, Math.sin(m.t * 1.3) * 0.12, -6);
+  m.fake.pos.x = m.x + m.dx * m.dist; m.fake.pos.z = m.z + m.dz * m.dist; m.fake.yaw = m.yaw + Math.PI;
+  ghost.update(dt, m.fake, m.t);
+  world.update(dt, m.g, m.t);
+  dust.update(dt, camera, flash, on);
+  audio.update({ x: m.x, z: m.z, yaw: m.yaw }, m.fake, m.dist, 'patrouille', { occ: 0, sameFloor: true, hdist: m.dist, power: false });
+  const fear = Math.min(1, Math.max(0, (m.max - m.dist) / m.max) * 0.8 + 0.15);
+  if (post.enabled) post.render(dt, { fear, gun: false });
+  else renderer.render(scene, camera);
 }
 $('netBtn').onclick = joinCoop;
 /** Mode imposteur : annonce du rôle (seulement à soi). */
@@ -243,7 +316,7 @@ function showRole(g) {
   clearTimeout(showRole.t); showRole.t = setTimeout(() => r.classList.remove('on'), 6000);
 }
 $('launchBtn').onclick = () => { settings.quality = $('optQual').value; settings.sens = parseFloat($('optSens').value); settings.bob = $('optBob').checked; audio.setVolume(parseFloat($('optVol').value)); applyQuality(); net.start($('optDiff').value, $('optImp').checked); };
-$('leaveBtn').onclick = () => { const n = net; net = null; n?.close(); show('lobby', false); show('start', true); };
+$('leaveBtn').onclick = () => { const n = net; net = null; n?.close(); show('lobby', false); show('start', true); enterMenu(); };
 
 function lock() { try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* pas de pointer lock : on joue au clavier */ } }
 function pause() {
@@ -268,7 +341,7 @@ document.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
   if (mode === 'playing' && game) {
-    if (e.code === 'KeyE') { if (net) net.act('use'); else game.interact(); }
+    if (e.code === 'KeyE') { if (readingNote()) closeNote(); else if (net) net.act('use'); else game.interact(); }
     else if (e.code === 'KeyF') game.toggleFlashlight();
     else if (e.code === 'KeyG') { if (net) net.act('bottle'); else game.throwBottle(); }
     else if (e.code === 'KeyR') { if (net) net.act('battery'); else game.useBattery(); }
@@ -278,7 +351,7 @@ document.addEventListener('keydown', (e) => {
       else net.act(a, { x: game.me.pos.x, z: game.me.pos.z, yaw: game.me.yaw });
     }
     else if (/^Digit[1-5]$/.test(e.code)) selectWeapon(SLOTS[+e.code.slice(5) - 1]);
-    else if (e.code === 'Tab') { $('quests').style.display = $('quests').style.display === 'none' ? '' : 'none'; e.preventDefault(); }
+    else if (e.code === 'Tab') e.preventDefault(); // maintenir Tab : tout le HUD (voir hudFade)
     else if (e.code === 'F3') { const d = $('debug'); d.style.display = d.style.display === 'block' ? 'none' : 'block'; e.preventDefault(); }
   }
   if ((mode === 'dead' || mode === 'won') && e.code === 'KeyR' && !net) { startGame(); lock(); }
@@ -438,6 +511,18 @@ function handleEvents() {
         if (e.floor === game.me.floor) audio.trapSlam?.(e.x, e.z, occOf(e.x, e.z, e.floor));
         if (e.pid === game.me.id) { hurtT = 0.6; banner('Piégé ! La porte du casier est bloquée…', 3000); }
         break;
+      case 'worldEvent': {
+        const me = game.me;
+        if (e.kind === 'hunt' && e.pid === me.id) banner('Elle t\'a flairé… CACHE-TOI', 5000);
+        else banner(e.text, e.kind === 'alarmEnd' ? 2500 : 5500);
+        if (e.kind === 'away') audio.distantCrash();
+        else if (e.kind === 'supply') { audio.unlock?.(); }
+        else if (e.kind === 'hunt') { audio.tone(audio.master, { f0: 70, f1: 46, type: 'sawtooth', dur: 1.4, vol: 0.16, attack: 0.05 }); }
+        else if (e.kind === 'flicker') flickerUntil = time + 6;
+        else if (e.kind === 'reveal' && e.floor === me.floor) audio.pickup?.('fuse');
+        break;
+      }
+      case 'read': if (e.pid === game.me.id) openNote(e.n); break;
       case 'capture': onCapture(e); break;
       case 'win': onWin(e); break;
     }
@@ -495,8 +580,83 @@ let lastQ = '';
 const bars = $('noiseBars');
 for (let i = 0; i < 6; i++) bars.appendChild(document.createElement('span'));
 let lastObj = '', lastPrompt = '', lastTeam = '', lastBar = '';
+function updateGhost(dt) {
+  const me = game.me;
+  if (ghostOn) {
+    ghostOn.t += dt;
+    const dx = ghostOn.fake.pos.x - me.pos.x, dz = ghostOn.fake.pos.z - me.pos.z, d = Math.hypot(dx, dz);
+    let rel = Math.atan2(-dx, -dz) - yaw; while (rel > Math.PI) rel -= 2 * Math.PI; while (rel < -Math.PI) rel += 2 * Math.PI;
+    if (Math.abs(rel) < 0.06 && flash.visible) ghostOn.seen += dt;
+    if (ghostOn.t > 2.6 || d < 5.5 || ghostOn.seen > 0.35 || me.floor !== ghostOn.floor || mode !== 'playing') {
+      ghost.group.visible = false;
+      if (ghostOn.seen > 0.35 || d < 5.5) { audio.ghostSting(); hurtT = Math.max(hurtT, 0.25); shake = Math.max(shake, 0.15); }
+      ghostOn = null;
+    } else ghost.update(dt, ghostOn.fake, time);
+    return;
+  }
+  if (mode !== 'playing' || me.hidden || me.down || !flash.visible) return;
+  ghostT -= dt;
+  if (ghostT > 0) return;
+  ghostT = 12; // réessaie bientôt si l'endroit ne s'y prête pas
+  const en = game.enemy, L = game.level;
+  if (en.floor === me.floor && en.dist < 25) return; // pas quand la vraie est là
+  // un peu sur le côté du regard : on l'aperçoit du coin de l'œil, elle s'évanouit quand on la fixe
+  const sgn = Math.random() < 0.5 ? -1 : 1;
+  let spot = null;
+  for (const side of [0.18, -0.18, 0.11, -0.11, 0.07, -0.07]) {
+    const gy = yaw + side * sgn, fx = -Math.sin(gy), fz = -Math.cos(gy);
+    for (let d = 12; d >= 8 && !spot; d -= 1) {
+      const x = me.pos.x + fx * d, z = me.pos.z + fz * d;
+      if (L.passable(L.cellOf(x), L.cellOf(z)) && L.los(me.pos.x, me.pos.z, x, z)) spot = { x, z };
+    }
+    if (spot) break;
+  }
+  if (spot) {
+    const { x, z } = spot;
+    ghostOn = { t: 0, seen: 0, floor: me.floor, fake: { pos: { x, z }, yaw: yaw + Math.PI, state: 'patrouille', speedNow: 0, stunT: 0, suspicion: 0, floor: me.floor } };
+    ghost.update(0.016, ghostOn.fake, time); ghost.group.visible = true;
+    ghostT = 150 + Math.random() * 120;
+  }
+}
+
+// ---- notes à lire ----
+let noteOpenAt = null;
+function openNote(n) {
+  const N = NOTES[n]; if (!N) return;
+  $('noteTitle').textContent = N.title; $('noteText').textContent = N.text;
+  $('note').classList.add('on'); noteOpenAt = { x: game.me.pos.x, z: game.me.pos.z };
+  audio.pickup?.('usb');
+}
+function readingNote() { return $('note').classList.contains('on'); }
+function closeNote() { $('note').classList.remove('on'); noteOpenAt = null; }
+
+// ---- HUD discret : chaque bloc réapparaît quand son contenu change, puis s'efface ----
+const hudSeen = {};
+function hudFade(id, sig, keep = 5) {
+  const el = $(id); if (!el) return;
+  el.classList.add('hud-fade');
+  const h = hudSeen[id] || (hudSeen[id] = { sig: null, t: -99 });
+  if (sig !== h.sig) { h.sig = sig; h.t = time; }
+  const show = !settings.hud || keys.Tab || mode !== 'playing' || time - h.t < keep;
+  el.classList.toggle('idle', !show);
+}
+
+/** Flèche vers le prochain objectif (ou l'escalier qui y mène). */
+function updateGuide(p) {
+  const el = $('guide');
+  const gd = mode === 'playing' && !p.hidden ? game.guide(p) : null;
+  el.classList.toggle('off', !gd);
+  if (!gd) return;
+  const dx = gd.x - p.pos.x, dz = gd.z - p.pos.z, d = Math.hypot(dx, dz);
+  let rel = Math.atan2(-dx, -dz) - yaw; while (rel > Math.PI) rel -= 2 * Math.PI; while (rel < -Math.PI) rel += 2 * Math.PI;
+  $('guideArrow').style.transform = `rotate(${(-rel * 180 / Math.PI).toFixed(0)}deg)`;
+  const t = gd.stairs ? `Escalier ${gd.stairs === 'up' ? '↑ monter' : '↓ descendre'} · ${Math.round(d)} m  →  ${gd.final.label}` : `${gd.label} · ${Math.round(d)} m`;
+  if ($('guideText').textContent !== t) $('guideText').textContent = t;
+}
+
 function updateHud() {
   const p = game.me, en = game.enemy;
+  updateGuide(p);
   const tgt = mode === 'playing' ? game.findInteractable(p) : null;
   const pt = tgt ? tgt.label : '';
   if (pt !== lastPrompt) { $('promptText').textContent = pt; lastPrompt = pt; }
@@ -564,6 +724,18 @@ function updateHud() {
     $('breathHint').classList.toggle('hold', p.holdingBreath);
     $('breathHint').classList.toggle('low', p.breath < CFG.breath.max * 0.3 || p.breathLock > 0);
   }
+  { // HUD discret
+    const W = p.weapon && CFG.weapons[p.weapon];
+    hudFade('obj', game.objective, 8);
+    hudFade('quests', lastQ, settings.hud ? 0 : 99); // la liste complète : seulement avec Tab
+    hudFade('inv', [p.hasKey, p.inv.bottles, p.inv.fuses, p.inv.batteries, p.inv.medkits, p.weapon, W ? p.inv[W.ammo] : 0].join(), 5);
+    hudFade('weapons', lastBar, 4);
+    hudFade('battery', p.battery < CFG.flashlight.low ? time : Math.round(p.battery * 10) + (p.flashlight ? 'on' : 'off'), 3);
+    hudFade('noise', p.noise > 0.08 ? time : 0, 1.5);
+    hudFade('team', lastTeam, 6);
+    // la note se referme si on s'éloigne
+    if (noteOpenAt && Math.hypot(p.pos.x - noteOpenAt.x, p.pos.z - noteOpenAt.z) > 1.2) closeNote();
+  }
   const d = $('debug');
   if (d.style.display === 'block') {
     d.textContent = `état: ${en.state}\nsuspicion: ${en.suspicion.toFixed(2)}\nvoit: ${en.seeing}\ndist: ${en.dist.toFixed(1)} m\n` +
@@ -608,7 +780,9 @@ function updateCamera(dt) {
   shake = Math.max(0, shake - dt * 1.6);
   const sk = shake * shake * 0.06;
   camera.position.set(p.pos.x + (Math.random() - 0.5) * sk, eye + bob + breathe + p.stairY + (Math.random() - 0.5) * sk, p.pos.z + (Math.random() - 0.5) * sk);
-  camera.rotation.set(cp, cy, sway);
+  // pas chassé : la tête penche légèrement du côté où l'on va
+  lean += ((mode === 'playing' && !p.hidden && !p.down ? -(input.mx || 0) * (p.sprinting ? 0.03 : 0.02) : 0) - lean) * Math.min(1, dt * 6);
+  camera.rotation.set(cp, cy, sway + lean);
   // champ de vision : s'élargit en courant
   const tf = p.sprinting ? 82 : 74;
   if (Math.abs(fov - tf) > 0.05) { fov += (tf - fov) * Math.min(1, dt * 5); camera.fov = fov; camera.updateProjectionMatrix(); }
@@ -625,7 +799,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const rawDt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (!game) { renderer.render(scene, camera); return; }
+  if (!game) { if (menu) updateMenu(rawDt); else renderer.render(scene, camera); return; }
   time += rawDt;
   if (mode === 'playing') {
     acc += rawDt;
@@ -663,6 +837,7 @@ function frame(now) {
   });
   if (net) game.enemy.dist = game.enemy.floor === me.floor ? Math.hypot(game.enemy.pos.x - me.pos.x, game.enemy.pos.z - me.pos.z) : 99;
   world.update(rawDt, game, time);
+  updateGhost(rawDt);
   world.fx.flashOn = flash.visible;
   world.fx.trackPlayers(game, rawDt);
   world.fx.update(rawDt, camera, renderer);
@@ -683,9 +858,20 @@ function frame(now) {
   flash.intensity = FLASH_I * f;
   hot.visible = flash.visible; hot.intensity = FLASH_I * 0.7 * f * (0.4 + 0.6 * me.battery);
   flash.intensity *= 0.55 + 0.45 * me.battery; // pile faible : faisceau plus jaune et plus faible
+  { // adaptation de l'œil : face à un mur tout proche, le faisceau ne brûle plus toute l'image
+    const L = game.level, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    let d = 0.3;
+    for (; d < 4; d += 0.2) { const c = L.cellOf(me.pos.x + fx * d), r = L.cellOf(me.pos.z + fz * d); if (!L.passable(c, r) || L.blocksSight(c, r)) break; }
+    const k = Math.max(0.28, Math.min(1, Math.pow(d / 3.6, 1.3)) * (1 - Math.abs(pitch) * 0.25) + Math.abs(pitch) * 0.25);
+    nearDim += (k - nearDim) * Math.min(1, rawDt * 6);
+    flash.intensity *= nearDim; hot.intensity *= nearDim;
+  }
   // portée limitée, qui raccourcit avec la pile ; sous 15 % la lampe grésille et s'éteint par à-coups
   flash.distance = CFG.flashlight.range * (0.55 + 0.45 * me.battery); hot.distance = flash.distance * 0.8;
   if (me.battery < 0.15 && Math.random() < (0.15 - me.battery) * 1.2) { flash.intensity *= 0.05; hot.intensity *= 0.05; }
+  if (time < flickerUntil && Math.random() < 0.35) { flash.intensity *= Math.random() * 0.2; hot.intensity *= 0.1; } // événement « les lampes grésillent »
+  // alarme incendie en cours : sonnerie (atténuée si elle sonne à un autre étage)
+  if (game.alarm && mode === 'playing') { alarmBellT -= rawDt; if (alarmBellT <= 0) { alarmBellT = 0.55; audio.alarmBell(game.alarm.floor === me.floor ? 1 : 0.35); } }
   flash.color.setRGB(1, 0.94 - (1 - me.battery) * 0.1, 0.86 - (1 - me.battery) * 0.25);
 
   {
@@ -715,7 +901,8 @@ function frame(now) {
 
 resize();
 applyQuality();
+enterMenu();
 requestAnimationFrame(frame);
 
 // Accès pour les tests automatisés / le débogage
-window.__dbg = { start: startGame, get net() { return net; }, join: joinCoop, look(y, p = 0) { yaw = y; pitch = p; }, get game() { return game; }, get mode() { return mode; }, camera, renderer, keys, flash, post, scene, vm, fx: world.fx };
+window.__dbg = { start: startGame, get net() { return net; }, join: joinCoop, look(y, p = 0) { yaw = y; pitch = p; }, get game() { return game; }, get mode() { return mode; }, camera, renderer, keys, flash, post, scene, vm, fx: world.fx, ghost() { ghostT = 0; }, get ghostOn() { return ghostOn; } };

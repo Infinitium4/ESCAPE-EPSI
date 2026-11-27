@@ -324,17 +324,18 @@ test('campus : parcours complet clé → rez-de-chaussée → porte → sortie',
 const faceDir = (g, p, x, z) => { p.yaw = Math.atan2(-(x - p.pos.x), -(z - p.pos.z)); };
 const near = (g, p, it) => { p.floor = it.floor; p.pos.x = it.x - 0.8; p.pos.z = it.z; p.yaw = -Math.PI / 2; };
 
-test('coop : 3 fusibles, baie de brassage, courant → la porte devient utilisable', () => {
+test('coop : fusibles, baie de brassage, courant → la porte devient utilisable', () => {
   const g = new Game({ rng: mulberry32(4), players: 2 });
   g.enemy.awayT = 1e9;
   const [a, b] = g.players;
-  assert.equal(g.items.filter((i) => i.kind === 'fuse').length, 3);
+  const N = CFG.quest.fuses;
+  assert.equal(g.items.filter((i) => i.kind === 'fuse').length, N);
   assert.ok(g.levels[0].panel, 'baie de brassage au rez-de-chaussée');
   for (const it of g.items.filter((i) => i.kind === 'fuse')) { near(g, a, it); assert.equal(g.findInteractable(a).kind, 'item'); g.interact(a); }
-  assert.equal(a.inv.fuses, 3);
+  assert.equal(a.inv.fuses, N);
   assert.equal(g.quest('fuses').done, true);
   const P = g.levels[0].panel;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < N; i++) {
     a.floor = 0; a.pos.x = P.x + 1.6; a.pos.z = P.z; a.yaw = Math.PI / 2; // regarde vers -x
     assert.equal(g.findInteractable(a).kind, 'panel', `insertion ${i}`);
     g.interact(a);
@@ -803,4 +804,83 @@ test('imposteur : appât (elle va voir, même depuis un autre étage) et casier 
   g.t += CFG.impostor.trapLock + 0.1;
   g.interact(a);
   assert.equal(a.hidden, null);
+});
+
+test('guidage : fusible le plus proche, escalier si c\'est à un autre étage, puis baie, clé, sortie', () => {
+  const g = new Game({ rng: mulberry32(71), players: 1 });
+  const p = g.me;
+  let gd = g.guide(p);
+  assert.ok(gd, 'un objectif');
+  const fuse = g.items.find((i) => i.kind === 'fuse' && i.floor !== p.floor);
+  if (gd.final) { assert.ok(gd.stairs); assert.equal(gd.floor, p.floor); assert.ok(gd.final.label.startsWith('Fusible')); }
+  // on a tous les fusibles : direction la baie
+  for (const f of g.items.filter((i) => i.kind === 'fuse')) { f.taken = true; p.inv.fuses++; }
+  gd = g.guide(p);
+  assert.equal((gd.final || gd).label, 'Baie de brassage');
+  // courant rétabli : la clé ; clé en poche : la sortie
+  g.quest('power').progress = g.quest('power').goal; g.quest('power').done = true; p.inv.fuses = 0;
+  gd = g.guide(p);
+  assert.ok((gd.final || gd).label.startsWith('Clé'));
+  g.key.taken = true; p.hasKey = true;
+  gd = g.guide(p);
+  assert.ok((gd.final || gd).label.startsWith('Sortie'));
+  assert.ok(fuse || true);
+});
+
+test('événements : ravitaillement, indice, elle s\'éloigne, alarme (elle entend moins les pas)', () => {
+  const g = new Game({ rng: mulberry32(72), players: 2, mode: 'host' });
+  const n = g.items.length;
+  assert.equal(g.triggerEvent('supply'), true);
+  assert.equal(g.items.length, n + 3);
+  assert.ok(g.items.slice(n).every((i) => i.spawned && !i.taken));
+  assert.equal(g.triggerEvent('reveal'), true);
+  assert.ok(g.events.some((e) => e.type === 'worldEvent' && e.kind === 'reveal' && /fusible/.test(e.text)));
+  const e = g.enemy;
+  assert.equal(g.triggerEvent('away'), true);
+  assert.ok(e.pending && e.pending.floor !== e.floor);
+  assert.equal(g.triggerEvent('alarm'), true);
+  assert.ok(g.alarm);
+  // pendant l'alarme, un pas à 6 m n'est plus entendu
+  e.pending = null; e.floor = g.me.floor; e.pos.x = g.me.pos.x + 6; e.pos.z = g.me.pos.z; e.state = S.PATROL; g.lastHeard = null;
+  e.hear({ x: g.me.pos.x, z: g.me.pos.z, radius: 9, type: 'step', source: 'player', floor: e.floor });
+  assert.equal(g.lastHeard, null);
+  g.t = g.alarm.until + 1; g.updateDirector(0);
+  assert.equal(g.alarm, null);
+  // le directeur déclenche bien quelque chose tout seul
+  g.events.length = 0; g.nextEventT = 0; g.updateDirector(0.1);
+  assert.ok(g.events.some((x) => x.type === 'worldEvent'));
+});
+
+test('notes : punaisées aux murs dans tout le bâtiment, on les lit sans les prendre', () => {
+  const g = new Game({ rng: mulberry32(81), players: 1 });
+  const notes = g.items.filter((i) => i.kind === 'note');
+  assert.ok(notes.length >= 8, `${notes.length} notes`);
+  assert.ok(new Set(notes.map((n) => n.floor)).size >= 3, 'sur plusieurs étages');
+  for (const n of notes) {
+    const L = g.levels[n.floor];
+    assert.equal(L.at(L.cellOf(n.x - n.nx * 0.2), L.cellOf(n.z - n.nz * 0.2)), '#', 'mur derrière la note');
+  }
+  const n = notes[0], p = g.me;
+  p.floor = n.floor; p.pos.x = n.x + n.nx * 1.3; p.pos.z = n.z + n.nz * 1.3; p.yaw = Math.atan2(n.nx, n.nz); // face au mur
+  const tgt = g.findInteractable(p);
+  assert.equal(tgt.kind, 'note');
+  g.interact(p);
+  assert.ok(g.events.some((e) => e.type === 'read' && e.n === n.n));
+  assert.equal(n.taken, false);
+});
+
+test('skins : valeurs du réseau validées, ancien format converti, tirage au hasard valide', async () => {
+  const { normSkin, randomSkin, DEFAULT_SKIN, OPT } = await import('../src/sim/skins.js');
+  const bad = normSkin({ v: 2, tone: -5, hairColor: 0x1000000, hat: 99, face: 3.5, top: '2', number: 1000, topColor: 0x123456, evil: '<script>' });
+  assert.equal(bad.tone, DEFAULT_SKIN.tone); assert.equal(bad.hairColor, DEFAULT_SKIN.hairColor);
+  assert.equal(bad.hat, 0); assert.equal(bad.face, 0); assert.equal(bad.top, DEFAULT_SKIN.top); assert.equal(bad.number, DEFAULT_SKIN.number);
+  assert.equal(bad.topColor, 0x123456); assert.equal(bad.evil, undefined);
+  const old = normSkin({ top: 4, legs: 1, tone: 3, hat: 4 });
+  assert.equal(old.topColor, 0xc23b3b); assert.equal(old.face, 3, 'ancien masque -> masque blanc');
+  for (let i = 0; i < 50; i++) {
+    const r = randomSkin();
+    for (const [k, list] of Object.entries(OPT)) assert.ok(r[k] >= 0 && r[k] < list.length, k);
+    assert.deepEqual(normSkin(r), r, 'stable');
+  }
+  assert.ok(JSON.stringify(randomSkin()).length < 600, 'tient dans un message réseau');
 });

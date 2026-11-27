@@ -4,12 +4,53 @@ import { makePistol } from './pistol.js';
 import { makeModel, modelsReady } from './gunModel.js';
 import { Fx } from './fx.js';
 import { CS, WALL_H } from '../sim/level.js';
+import { mulberry32 } from '../sim/config.js';
 const RISE = WALL_H;
 import { wallTexture, floorTexture, ceilingTexture, woodTexture, glassTexture, muralTexture, exitSignTexture, stairLabelTexture, plaqueTexture } from './textures.js';
 
 const DOOR_W = 1.9, DOOR_H = 2.6, DOOR_T = 0.11;
 // armes et munitions : posées à plat sur le sol, sans halo ni rotation (on les trouve à la lampe)
-const GROUND = new Set(['pistol', 'shotgun', 'rifle', 'grenade', 'c4', 'ammo', 'shells', 'rifleAmmo']);
+const GROUND = new Set(['pistol', 'shotgun', 'rifle', 'grenade', 'c4', 'ammo', 'shells', 'rifleAmmo', 'note']);
+
+// --- décor qui raconte : notes punaisées, graffitis ---
+const GRAFFITI = ['ELLE ENTEND TOUT', 'NE COURS PAS', 'CACHE-TOI', 'ELLE EST LÀ', 'SORTEZ', 'PAS UN BRUIT', "ELLE N'EST JAMAIS PARTIE",
+  'IIII IIII IIII II', 'RETIENS TON SOUFFLE', 'ÉTEINS TA LAMPE', 'QUI EST L’AUTRE ?', 'ON VOUS REGARDE', '→ SORTIE ?', 'AIDEZ-NOUS'];
+/** Texte peint au mur : peinture rouge qui coule, marqueur noir ou craie. Le canevas s'adapte à la longueur. */
+function graffitiTexture(text, style) {
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  const font = style === 2 ? 'bold 64px "Comic Sans MS", cursive' : 'bold 72px Impact, "Arial Black", sans-serif';
+  x.font = font;
+  const w = Math.ceil(x.measureText(text).width) + 60;
+  c.width = Math.min(1024, w); c.height = 160;
+  x.font = font; x.textBaseline = 'middle'; x.textAlign = 'center';
+  const col = ['rgba(130,8,10,0.92)', 'rgba(15,14,14,0.9)', 'rgba(225,222,210,0.8)'][style];
+  x.save(); x.translate(c.width / 2, 70); x.rotate((Math.random() - 0.5) * 0.08); x.scale(Math.min(1, (c.width - 40) / (w - 40)), 1);
+  x.fillStyle = col; x.fillText(text, 0, 0);
+  x.restore();
+  if (style === 0) { // coulures
+    x.fillStyle = col;
+    for (let i = 0; i < 14; i++) { const px = 30 + Math.random() * (c.width - 60), len = 10 + Math.random() * 60; x.fillRect(px, 85 + Math.random() * 15, 2 + Math.random() * 3, len); }
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return { t, aspect: c.width / c.height };
+}
+let paperTex = null;
+function noteTexture() {
+  if (paperTex) return paperTex;
+  const c = document.createElement('canvas'); c.width = 96; c.height = 128;
+  const x = c.getContext('2d');
+  // papier jauni, taché, bords sombres : il doit se détacher d'un mur blanc sous la lampe
+  x.fillStyle = '#a8955f'; x.fillRect(0, 0, 96, 128);
+  x.fillStyle = '#bfa970'; x.fillRect(3, 3, 90, 122);
+  const g = x.createLinearGradient(0, 0, 96, 128); g.addColorStop(0, 'rgba(90,70,30,0.1)'); g.addColorStop(1, 'rgba(50,35,15,0.4)');
+  x.fillStyle = g; x.fillRect(0, 0, 96, 128);
+  x.fillStyle = 'rgba(90,60,20,0.35)'; x.beginPath(); x.arc(70, 95, 14, 0, Math.PI * 2); x.fill(); // tache
+  x.strokeStyle = 'rgba(15,15,35,0.95)'; x.lineWidth = 2;
+  for (let y = 24; y < 116; y += 9) { x.beginPath(); x.moveTo(10, y); const end = 50 + Math.random() * 36; for (let px = 10; px < end; px += 5) x.lineTo(px, y + (Math.random() - 0.5) * 3); x.stroke(); }
+  x.fillStyle = '#a01818'; x.beginPath(); x.arc(48, 8, 5, 0, Math.PI * 2); x.fill(); // punaise
+  paperTex = new THREE.CanvasTexture(c); paperTex.colorSpace = THREE.SRGBColorSpace;
+  return paperTex;
+}
 
 const std2 = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.4 });
 export class World {
@@ -87,12 +128,42 @@ export class World {
     const v = ground ? this.makeGroundItem(it.kind, it.id) : this.makeItem(it.kind);
     if (!ground) v.add(this.makeHalo(it.kind));
     v.position.set(it.x, ground ? 0 : 0.9, it.z);
+    if (it.kind === 'note') { // feuille punaisée sur la face du mur, un peu de travers
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.35), new THREE.MeshStandardMaterial({ map: noteTexture(), roughness: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }));
+      m.position.set(it.nx * 0.065, 1.45 + (it.id % 3) * 0.06, it.nz * 0.065);
+      m.rotation.y = Math.atan2(it.nx, it.nz); m.rotation.z = ((it.id * 37) % 11 - 5) * 0.02;
+      v.add(m);
+    }
     this.group.add(v); this.itemViews.set(it.id, { v, it, ground });
+  }
+
+  /** Graffitis : même tirage pour tout le monde (graine = étage), sur des faces de murs qui donnent sur un couloir ou une salle. */
+  addGraffiti(L, floor) {
+    const rng = mulberry32(9137 + floor * 101), faces = [];
+    for (let r = 0; r < L.h; r++) for (let c = 0; c < L.w; c++) {
+      if (L.at(c, r) !== '.' || !L.passable(c, r)) continue;
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (L.at(c + dc, r + dr) === '#' && L.at(c - dc, r - dr) === '.') faces.push({ c, r, dc, dr });
+    }
+    const used = [];
+    for (let i = 0; i < 6 && faces.length; i++) {
+      const f = faces.splice(Math.floor(rng() * faces.length), 1)[0];
+      const x = L.cx(f.c) + f.dc * (CS / 2 - 0.005), z = L.cz(f.r) + f.dr * (CS / 2 - 0.005);
+      if (used.some((u) => Math.hypot(u.x - x, u.z - z) < 8)) { i--; continue; }
+      used.push({ x, z });
+      const text = GRAFFITI[Math.floor(rng() * GRAFFITI.length)], style = Math.floor(rng() * 3);
+      const { t, aspect } = graffitiTexture(text, style);
+      const h = Math.min(0.45 + rng() * 0.3, 1.85 / aspect); // jamais plus large que le pan de mur
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(h * aspect, h), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: style === 0 ? 0.5 : 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
+      m.position.set(x, 1.1 + rng() * 0.7, z);
+      m.rotation.y = Math.atan2(-f.dc, -f.dr);
+      this.group.add(m);
+    }
   }
 
   /** Arme ou munitions couchée sur le sol, orientée au hasard (déterministe), posée exactement au ras du sol. */
   makeGroundItem(kind, id) {
     const outer = new THREE.Group(), g = new THREE.Group(); outer.add(g);
+    if (kind === 'note') return outer; // posée au mur dans addItemView
     if (kind === 'pistol') {
       const m = makePistol(); m.scale.setScalar(1.3); m.rotation.x = Math.PI / 2; g.add(m); // couché sur le flanc
     } else if (kind === 'shotgun' || kind === 'rifle' || kind === 'grenade' || kind === 'c4') {
@@ -198,6 +269,7 @@ export class World {
     // --- objets à ramasser (clé, fusibles, clés USB, piles, bouteilles, trousses) + baie de brassage ---
     this.itemViews = new Map();
     for (const it of game.items) if (it.floor === game.floor) this.addItemView(it);
+    this.addGraffiti(L, game.floor);
     this.itemLight = new THREE.PointLight(0xffd27a, 0, 5, 2); this.group.add(this.itemLight);
     this.panelView = null; this.leds = [];
     if (L.panel) this.addPanel(L.panel);

@@ -31,7 +31,7 @@ Le serveur affiche les adresses à donner aux amis (`http://<ip>:3000`). Même W
 Chacun ouvre l'adresse, met son prénom, « Rejoindre / créer un salon » ; le premier arrivé (hôte) lance la partie.
 Le serveur fait tourner l'ennemie, les objets et les quêtes ; les clients envoient leur position (30 Hz) et reçoivent l'état (20 Hz).
 
-**Quêtes** : 3 fusibles (étages) → baie de brassage du hall (le bruit attire l'ennemie) → clé de l'entrée → porte → sortie.
+**Quêtes** : 2 fusibles (étages) → baie de brassage du hall (le bruit attire l'ennemie) → clé de l'entrée → porte → sortie.
 Optionnel : 3 clés USB (BDE, Mydil, Studio TV) → +2 piles et une trousse pour chacun.
 **Objets** : fusible, clé USB, pile (R, la lampe dure ~200 s), bouteille (G), trousse de secours (te sauve une fois + elle est sonnée).
 **Coop** : attrapé sans trousse = à terre (tu lâches la clé et tes fusibles, un ami peut les ramasser) ; un ami te relève en maintenant E 3 s. Un joueur qui se déconnecte reste à terre. Tous à terre = perdu ; au moins un dehors à la fin = gagné.
@@ -56,9 +56,34 @@ Armes et munitions sont posées **à plat sur le sol**, n'importe où dans l'éc
 Un joueur à terre se vide dans une **flaque qui grandit** (plus vite et plus grande s'il est achevé) ; qui marche dedans laisse une dizaine d'**empreintes de sang** qui pâlissent.
 **Fumée** : fumée de poudre à chaque tir (et le canon chaud fume après une rafale), nuage de placo aux impacts, fumée noire épaisse et petits feux qui couvent ~10 s après une explosion.
 
-**Lampe** : une pile dure ~2 min 20 ; la portée (20 m max) et l'intensité baissent avec la pile, et sous 15 % elle grésille.
+**Menu** : derrière le menu, un vrai couloir de l'école en 3D ; elle est au bout, et à chaque coupure de lumière elle est plus près (on entend sa berceuse, la souris fait tourner la tête). Sous-menus Multijoueur, Apparence, Options, Commandes, L'histoire ; « Menu principal » depuis la pause, la mort ou la victoire.
 
-**Skin** : dans le menu coop, couleur du haut / du bas / de peau et couvre-chef (casquette, bonnet, capuche, masque). Gardé dans le navigateur, visible par les autres.
+**Immersion** :
+- **HUD discret** (option, activée par défaut) : objectif, inventaire, lampe, bruit et équipe s'effacent quand rien ne change ; **maintenir Tab** affiche tout (et la liste des quêtes).
+- **10 notes** punaisées aux murs dans tout le bâtiment (E pour lire, E pour reposer — le jeu continue pendant la lecture) : l'histoire de la surveillante, et des conseils de survie.
+- **Graffitis** peints aux murs (6 par étage, les mêmes pour tous les joueurs).
+- **La berceuse** : pendant sa ronde, elle fredonne (son spatialisé, étouffé par les murs). On l'entend venir ; quand elle te voit, elle se tait.
+- **Apparitions** : de temps en temps (~toutes les 2 à 4 min), une silhouette pâle au bout du couloir, du coin de l'œil… elle s'évanouit si on la fixe. Seul celui qui la voit la voit.
+- La tête **penche** légèrement en pas chassé ; face à un mur tout proche, la lampe ne brûle plus l'image (adaptation de l'œil).
+
+**Guidage** : une flèche en haut de l'écran pointe vers le prochain objectif (fusible, baie, clé, sortie — ou le coéquipier qui l'a) avec la distance ; si c'est à un autre étage, elle indique l'escalier à prendre.
+
+**Événements** (toutes les ~1 min à 1 min 30, jamais deux fois le même d'affilée) :
+| Événement | Effet |
+|---|---|
+| Casier de secours | pile + munitions + trousse apparaissent à quelques salles d'un joueur (étage et salle annoncés) |
+| Indice | « un fusible est au Niveau 2, près de … » (ou la clé) |
+| Fracas lointain | elle part à l'étage le plus éloigné de vous et y reste un moment |
+| Alarme incendie | 22 s de sonnerie sur un étage : elle y court, et elle n'entend presque plus vos pas |
+| Elle flaire quelqu'un | elle se dirige vers un survivant au hasard (lui seul est prévenu) |
+| Les lampes grésillent | 6 s de lampes qui clignotent |
+
+**Lampe** : une pile dure ~2 min 50 (6 piles dans l'école) ; la portée (20 m max) et l'intensité baissent avec la pile, et sous 15 % elle grésille.
+
+**Atelier de personnage** (menu → Apparence) : aperçu 3D (glisser pour tourner, molette pour zoomer, zoom auto sur la tête), bouton « Au hasard ».
+Peau (couleur libre), taille, carrure · 9 coiffures + couleur, barbes, 8 accessoires de visage (lunettes, masque blanc, masque à gaz, bandana, crâne, cache-œil…) ·
+9 couvre-chefs + couleur · 6 hauts (t-shirt, sweat, veste, chemise, débardeur, blouse) avec 6 motifs (rayures, logo, numéro au choix, bandes, éclaboussures) et 2 couleurs ·
+4 bas + chaussures · sac à dos / sacoche · couleur du faisceau de la lampe. Tout est validé par le serveur (couleurs, listes) ; gardé dans le navigateur.
 
 **Mode imposteur** (case à cocher dans le salon, 3 joueurs minimum) : le serveur tire au sort un imposteur ; chacun ne connaît que son propre rôle (une petite ligne grise en bas de l'écran, même aspect pour tous).
 Chacun se réveille **seul, ailleurs dans l'école** (étages différents, loin des autres et d'elle). Tout le monde peut ramasser des armes et tirer sur tout le monde.

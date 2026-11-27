@@ -13,6 +13,9 @@ export function makeSnapshot(g) {
     // objets lâchés par un joueur à terre : leur position a changé depuis le début de partie
     mv: g.items.filter((i) => i.moved).map((i) => [i.id, i.floor, r2(i.x), r2(i.z)]),
     ch: g.charges.map((c) => [c.id, c.floor, r2(c.x), r2(c.z), c.owner]),
+    // objets apparus en cours de partie (ravitaillement) et alarme en cours
+    ad: g.items.filter((i) => i.spawned).map((i) => [i.id, i.kind, i.floor, r2(i.x), r2(i.z)]),
+    al: g.alarm ? [g.alarm.floor, r2(g.alarm.x), r2(g.alarm.z), r2(g.alarm.until - g.t)] : 0,
     dr: g.levels.map((L) => [...L.doors.values()].map((d) => (d.open ? 1 : 0) | (d.locked ? 2 : 0))),
     en: { f: e.floor, x: r2(e.pos.x), z: r2(e.pos.z), y: r3(e.yaw), s: e.state, su: r2(e.suspicion), sg: e.seeing ? 1 : 0, sp: r2(e.speedNow), pe: e.pending ? 1 : 0, hp: Math.round(e.hp) },
     ps: g.players.map((p) => ({
@@ -32,6 +35,8 @@ export function applySnapshot(g, s) {
   // charges de C4 posées (objets stables d'un instantané à l'autre)
   const prev = new Map(g.charges.map((c) => [c.id, c]));
   g.charges = (s.ch || []).map(([id, f, x, z, owner]) => Object.assign(prev.get(id) || { id }, { floor: f, x, z, owner }));
+  for (const [id, kind, floor, x, z] of s.ad || []) if (!g.items[id]) g.items[id] = { id, kind, floor, x, z, room: '', taken: false, moved: true, spawned: true };
+  g.alarm = s.al ? { floor: s.al[0], x: s.al[1], z: s.al[2], until: g.t + s.al[3] } : null;
   const taken = new Set(s.it);
   for (const it of g.items) it.taken = taken.has(it.id);
   for (const [id, f, x, z] of s.mv || []) { const it = g.items[id]; if (it) { it.floor = f; it.x = x; it.z = z; it.moved = true; } }
