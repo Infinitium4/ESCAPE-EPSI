@@ -52,6 +52,10 @@ Armes et munitions sont posées **à plat sur le sol**, n'importe où dans l'éc
 **Blessures** : la Gardienne a 100 PV (pistolet 14, plomb 6, balle de M4 6, grenade 55, C4 75). Elle saigne (gerbes, éclaboussures au sol et aux murs) et, blessée, laisse une traînée de sang.
 À 0 PV elle **hurle et s'enfuit** à l'autre bout de l'étage, se régénère à l'abri (~10 s), puis reprend la chasse. Elle ne meurt jamais.
 
+**Traces** : chaque étage garde ses trous de balles, entailles de rafale dans le placo, brûlures de grenade (sol **et murs**) et taches de sang.
+Un joueur à terre se vide dans une **flaque qui grandit** (plus vite et plus grande s'il est achevé) ; qui marche dedans laisse une dizaine d'**empreintes de sang** qui pâlissent.
+**Fumée** : fumée de poudre à chaque tir (et le canon chaud fume après une rafale), nuage de placo aux impacts, fumée noire épaisse et petits feux qui couvent ~10 s après une explosion.
+
 **Lampe** : une pile dure ~2 min 20 ; la portée (20 m max) et l'intensité baissent avec la pile, et sous 15 % elle grésille.
 
 **Skin** : dans le menu coop, couleur du haut / du bas / de peau et couvre-chef (casquette, bonnet, capuche, masque). Gardé dans le navigateur, visible par les autres.
@@ -60,10 +64,10 @@ Armes et munitions sont posées **à plat sur le sol**, n'importe où dans l'éc
 Chacun se réveille **seul, ailleurs dans l'école** (étages différents, loin des autres et d'elle). Tout le monde peut ramasser des armes et tirer sur tout le monde.
 - **Survivants** : chacun pour soi — tu gagnes si **tu** sors vivant.
 - **Imposteur** : il doit empêcher tout le monde de sortir. Il ne peut pas passer la porte. Tant qu'il n'est **pas démasqué**, la Gardienne l'ignore.
-  - `V` **couteau**, de près et **dans le dos** uniquement (30 s) : un joueur debout tombe à terre ; un joueur à terre est **achevé**.
+  - Pas de couteau : il élimine **avec les armes** comme tout le monde. En mode imposteur, tirer sur un joueur **à terre l'achève** (plus relevable).
   - `B` **appât** (40 s) : un bruit qu'elle seule entend, là où il vise ; elle change d'étage s'il le faut.
   - `N` **piéger le casier** visé (45 s, 2 max) : le prochain survivant qui s'y cache reste coincé 5 s, la porte claque et elle vient l'ouvrir.
-  - **Démasqué** s'il poignarde ou piège sous les yeux d'un survivant (face à lui, ligne de vue, 11 m ; 4 m si les deux lampes sont éteintes) :
+  - **Démasqué** s'il tire sur quelqu'un ou piège un casier sous les yeux d'un survivant (face à lui, ligne de vue, 11 m ; 4 m si les deux lampes sont éteintes) :
     tout le monde l'apprend, son nom passe en rouge et **la Gardienne le chasse aussi**. Son HUD indique en direct s'il est vu.
   Aucune information réseau ne révèle le tueur ; l'imposteur est révélé à la fin. Les survivants peuvent l'abattre (tir ami).
 

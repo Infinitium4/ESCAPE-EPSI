@@ -405,13 +405,6 @@ export class AudioEngine {
     this.tone(d, { f0: 180, f1: 120, type: 'square', dur: 0.4, vol: 0.25 });
     this.burst(this.verbIn, { freq: 900, dur: 1.2, vol: 0.5 });
   }
-  /** Coup de couteau tout proche (étouffé, à peine audible). */
-  stab(x, z, occ = 0) {
-    if (!this.ctx) return;
-    const d = this.pannerAt(x, z, 0.4, occ);
-    this.burst(d, { freq: 700, q: 1.2, type: 'bandpass', dur: 0.12, vol: 0.5 });
-    this.tone(d, { f0: 180, f1: 90, type: 'triangle', dur: 0.25, vol: 0.35 });
-  }
   /** Acouphène après une explosion toute proche. */
   ringing(k = 1) {
     if (!this.ctx) return;

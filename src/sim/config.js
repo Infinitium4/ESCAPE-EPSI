@@ -69,8 +69,7 @@ export const CFG = {
   revive: { time: 3, reach: 2.2, hp: 1 },
   // mode imposteur (coop 3+) : un joueur tiré au sort empêche les autres de sortir. La Gardienne l'ignore.
   impostor: {
-    minPlayers: 3, stabRange: 1.7, stabCone: 1.0, stabCooldown: 30, stabNoise: 4,
-    stabBehind: 0.35, // le couteau ne marche que dans le dos : la victime ne regarde pas vers lui (cos de l'angle)
+    minPlayers: 3,
     lureCooldown: 40, lureRange: 16, // appât : un bruit qu'elle seule entend, là où il vise
     trapCooldown: 45, maxTraps: 2, trapNoise: 40, trapLock: 5, // casier piégé : claque, bloque la porte, l'attire
     // témoin : un survivant debout qui le regarde (cône ±50°, ligne de vue). Dans le noir, il faut être tout près.

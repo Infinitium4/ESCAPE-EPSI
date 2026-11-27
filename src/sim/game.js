@@ -760,7 +760,8 @@ export class Game {
       if (!best || along < best.along) best = { kind, obj, along, pos };
     };
     if (this.enemy.floor === p.floor) test('enemy', this.enemy, this.enemy.pos);
-    for (const o of this.players) if (o !== p && o.floor === p.floor && !o.down && !o.escaped && !o.hidden) test('player', o, o.pos);
+    // mode imposteur : on peut aussi tirer sur un joueur à terre (l'achever)
+    for (const o of this.players) if (o !== p && o.floor === p.floor && !o.escaped && !o.hidden && !o.gone && (!o.down || (this.impostorMode && !o.dead))) test('player', o, o.pos);
     if (best) return { ...best, tx: best.pos.x, tz: best.pos.z };
     let tx = p.pos.x + f.x * 8, tz = p.pos.z + f.z * 8;
     for (let d = 0.5; d <= range; d += 0.5) {
@@ -808,10 +809,20 @@ export class Game {
         if (e.stagger >= 1) { e.stagger = 0; e.shotBy(p, W.stun); }
       } else e.shotBy(p, W.stun);
     }
+    let finished = false;
     for (const o of victims) {
-      this.events.push({ type: 'friendlyFire', by: p.id, pid: o.id });
-      this.downPlayer(o);
+      if (o.down) { // déjà à terre : achevé, plus relevable
+        o.dead = true; o.reviveT = 0; finished = true;
+        this.events.push({ type: 'finished', pid: o.id, floor: o.floor, x: o.pos.x, z: o.pos.z });
+        this.say('On t\'a achevé. Tu ne peux plus être relevé…', o);
+      } else {
+        this.events.push({ type: 'friendlyFire', by: p.id, pid: o.id });
+        this.downPlayer(o);
+      }
     }
+    // l'imposteur qui tire sur quelqu'un sous les yeux d'un survivant est démasqué
+    if (victims.size && p.impostor) this.sneaky(p, finished ? 'achever quelqu\'un' : 'tirer sur quelqu\'un');
+    if (finished) this.updateEndConditions();
     // la détonation s'entend de très loin : elle vient voir (après l'étourdissement)
     this.emitSound({ x: p.pos.x, z: p.pos.z, radius: W.noise, type: 'distraction', source: 'player', floor: p.floor, pid: p.id });
     return true;
@@ -827,25 +838,6 @@ export class Game {
   }
 
   // ---------- imposteur ----------
-  /** Cible du coup de couteau : joueur debout tout proche et devant, sinon un joueur à terre (on l'achève). */
-  stabTarget(p) {
-    const I = CFG.impostor, f = fwd(p.yaw), L = this.levelOf(p);
-    let best = null;
-    for (const o of this.players) {
-      if (o === p || o.floor !== p.floor || o.escaped || o.hidden || o.dead || o.gone) continue;
-      const dx = o.pos.x - p.pos.x, dz = o.pos.z - p.pos.z, d = Math.hypot(dx, dz);
-      if (d > I.stabRange || (d > 0.3 && (dx * f.x + dz * f.z) / d < Math.cos(I.stabCone))) continue;
-      if (!L.los(p.pos.x, p.pos.z, o.pos.x, o.pos.z)) continue;
-      if (!o.down && d > 0.3) { // debout : il faut le prendre de dos
-        const of = fwd(o.yaw);
-        if ((-dx * of.x - dz * of.z) / d > CFG.impostor.stabBehind) continue;
-      }
-      const score = d + (o.down ? 1 : 0); // un joueur debout d'abord
-      if (!best || score < best.score) best = { o, score };
-    }
-    return best ? best.o : null;
-  }
-
   /** Survivants qui voient p en ce moment (debout, face à lui, ligne de vue ; dans le noir il faut être tout près). */
   witnesses(p) {
     const I = CFG.impostor, L = this.levelOf(p), out = [];
@@ -918,28 +910,6 @@ export class Game {
     if (this.mode === 'client') return;
     if (this.enemy.floor === fl) this.enemy.checkWardrobe(w);
     else this.enemy.lureTo(fl, w.frontPos);
-  }
-
-  /** L'imposteur poignarde : un joueur debout tombe à terre (relevable), un joueur déjà à terre est achevé (définitif). */
-  stab(p) {
-    if (!this.impostorMode || !p.impostor || this.state !== 'playing' || p.down || p.escaped || p.hidden) return false;
-    if (this.t < (p.stabT || 0)) return false;
-    const o = this.stabTarget(p);
-    if (!o) return false;
-    p.stabT = this.t + CFG.impostor.stabCooldown;
-    this.sneaky(p, o.down ? 'achever quelqu\'un' : 'poignarder quelqu\'un');
-    // pas d'identité dans l'événement : il est diffusé à tout le monde
-    this.events.push({ type: 'stab', pid: o.id, floor: o.floor, x: o.pos.x, z: o.pos.z, fin: o.down ? 1 : 0 });
-    this.emitSound({ x: o.pos.x, z: o.pos.z, radius: CFG.impostor.stabNoise, type: 'step', source: 'world', floor: o.floor }); // sans pid : rien ne trahit le tueur
-    if (o.down) {
-      o.dead = true; o.reviveT = 0;
-      this.say('On t\'a achevé. Tu ne peux plus être relevé…', o);
-      this.updateEndConditions();
-    } else {
-      this.say('Quelqu\'un t\'a poignardé dans le dos !', o);
-      if (this.downPlayer(o) === 'saved') this.say('La trousse t\'a sauvé du coup de couteau !', o);
-    }
-    return true;
   }
 
   // ---------- explosifs ----------

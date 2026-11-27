@@ -203,7 +203,8 @@ export class ViewModel {
     this.flash.scale.setScalar(C.flash * (0.8 + Math.random() * 0.5));
     if (w === 'shotgun') { this.pumpDelay = 0.28; this.pumpT = 0; } // la cartouche sort au moment de la pompe
     else this.spawnShell(C.shell);
-    this.spawnSmoke(w === 'shotgun' ? 4 : w === 'rifle' ? 1 : 2);
+    this.spawnSmoke(w === 'shotgun' ? 7 : w === 'rifle' ? 2 : 3);
+    this.heat = Math.min(3, (this.heat || 0) + (w === 'shotgun' ? 1.2 : w === 'rifle' ? 0.22 : 0.5)); // canon chaud : il fume après
   }
   /** Clic à vide : la gâchette part, rien d'autre. */
   dry() { this.trigT = 1; this.recoilRot.impulse(1.2, 0, 0); }
@@ -217,14 +218,18 @@ export class ViewModel {
     const big = kind === 'shell';
     this.shells.push({ m, v: new THREE.Vector3((big ? 0.7 : 0.9) + Math.random() * 0.4, (big ? 0.6 : 0.9) + Math.random() * 0.4, 0.15), spin: new THREE.Vector3(big ? 9 : 20, 4, big ? 7 : 14), t: 0 });
   }
-  spawnSmoke(n = 2) {
+  spawnSmoke(n = 2, wisp = false) {
     if (!this.rig || !this.rig.muzzle) return;
     for (let i = 0; i < n; i++) {
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.smokeTex, transparent: true, depthWrite: false, opacity: 0.35 }));
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.smokeTex, transparent: true, depthWrite: false, opacity: 0 }));
       this.rig.muzzle.getWorldPosition(sp.position);
-      sp.scale.setScalar(0.03);
+      sp.scale.setScalar(wisp ? 0.015 : 0.03);
+      sp.material.rotation = Math.random() * 6.28;
       this.scene.add(sp);
-      this.puffs.push({ sp, t: 0, v: new THREE.Vector3((Math.random() - 0.5) * 0.06, 0.08 + Math.random() * 0.05, -0.12 - i * 0.05) });
+      const life = wisp ? 1.1 : 1.4 + Math.random() * 0.8;
+      this.puffs.push({ sp, t: 0, life, a: wisp ? 0.16 : 0.45, grow: wisp ? 0.09 : 0.2 + Math.random() * 0.12,
+        v: wisp ? new THREE.Vector3((Math.random() - 0.5) * 0.02, 0.05 + Math.random() * 0.03, (Math.random() - 0.5) * 0.02)
+          : new THREE.Vector3((Math.random() - 0.5) * 0.08, 0.05 + Math.random() * 0.06, -0.1 - i * 0.04 - Math.random() * 0.05) });
     }
   }
 
@@ -330,12 +335,20 @@ export class ViewModel {
       o.m.rotation.x += o.spin.x * dt; o.m.rotation.z += o.spin.z * dt;
       if (o.t > 0.7) { this.scene.remove(o.m); this.shells.splice(i, 1); }
     }
+    // canon chaud : un filet de fumée s'en échappe quelques secondes après les tirs
+    if (this.heat > 0) {
+      this.heat = Math.max(0, this.heat - dt * 0.6);
+      this.wispT = (this.wispT || 0) - dt;
+      if (this.heat > 0.15 && this.wispT <= 0) { this.wispT = 0.07; this.spawnSmoke(1, true); }
+    }
     for (let i = this.puffs.length - 1; i >= 0; i--) {
       const o = this.puffs[i]; o.t += dt;
-      o.sp.position.addScaledVector(o.v, dt);
-      o.sp.scale.setScalar(0.03 + o.t * 0.25);
-      o.sp.material.opacity = Math.max(0, 0.35 * (1 - o.t / 0.9));
-      if (o.t > 0.9) { this.scene.remove(o.sp); o.sp.material.dispose(); this.puffs.splice(i, 1); }
+      o.sp.position.addScaledVector(o.v, dt); o.v.multiplyScalar(1 - dt * 1.2); o.v.y += dt * 0.03;
+      o.sp.scale.setScalar(0.03 + o.t * o.grow);
+      o.sp.material.rotation += dt * 0.4;
+      const k = o.t / o.life;
+      o.sp.material.opacity = Math.max(0, o.a * Math.min(1, o.t * 12) * (1 - k) ** 1.4);
+      if (o.t > o.life) { this.scene.remove(o.sp); o.sp.material.dispose(); this.puffs.splice(i, 1); }
     }
   }
 }

@@ -159,11 +159,11 @@ export function createServer({ port = PORT, host = HOST, htmlPath = path.join(RO
         else if (m.a === 'battery') game.useBattery(p);
         else if (m.a === 'flash') game.toggleFlashlight(p);
         else if (m.a === 'shoot') { game.applyAim(p, m); game.shoot(p, Number(m.pt) || 0); }
-        else if (m.a === 'stab' || m.a === 'lure' || m.a === 'trap') { // capacités de l'imposteur : réponse privée
+        else if (m.a === 'lure' || m.a === 'trap') { // capacités de l'imposteur : réponse privée
           game.applyAim(p, m);
-          const ok = m.a === 'stab' ? game.stab(p) : m.a === 'lure' ? game.lure(p) : game.trapWardrobe(p);
+          const ok = m.a === 'lure' ? game.lure(p) : game.trapWardrobe(p);
           const I = CFG.impostor;
-          send(ws, { t: 'ab', a: m.a, ok, cd: { stab: I.stabCooldown, lure: I.lureCooldown, trap: I.trapCooldown }[m.a] });
+          send(ws, { t: 'ab', a: m.a, ok, cd: m.a === 'lure' ? I.lureCooldown : I.trapCooldown });
         }
         else if (m.a === 'switch' && typeof m.w === 'string') game.switchWeapon(p, m.w);
       }

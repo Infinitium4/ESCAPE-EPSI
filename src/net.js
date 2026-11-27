@@ -33,7 +33,7 @@ export class Net {
           this.game = g; this.you = m.you;
           this.h.onStart?.(g, m);
         } else if (m.t === 'ab' && this.game) { // réponse à une capacité d'imposteur : recharge locale
-          const k = { stab: 'stabT', lure: 'lureT', trap: 'trapT' }[m.a];
+          const k = { lure: 'lureT', trap: 'trapT' }[m.a];
           if (m.ok && k) this.game.me[k] = this.game.t + m.cd;
           else if (!m.ok) this.h.onAbilityFail?.(m.a);
         } else if (m.t === 'snap' && this.game) {

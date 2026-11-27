@@ -656,26 +656,6 @@ test('imposteur : la Gardienne l\'ignore, il ne peut pas sortir', () => {
   assert.equal(imp.down, false, 'elle ne l\'attrape jamais');
 });
 
-test('imposteur : poignarder met à terre, achever est définitif, recharge 30 s', () => {
-  const { g, a, b, imp } = impostorGame();
-  a.inv.medkits = 0;
-  imp.pos.x = a.pos.x; imp.pos.z = a.pos.z + 1; imp.yaw = 0; // a est juste devant (-z)
-  b.pos.x = a.pos.x + 6;
-  assert.equal(g.stab(a), false, 'un survivant n\'a pas de couteau');
-  assert.equal(g.stab(imp), true);
-  assert.equal(a.down, true); assert.equal(a.dead, undefined);
-  const ev = g.events.filter((e) => e.type === 'stab' || e.type === 'sound');
-  assert.ok(ev.every((e) => e.pid !== imp.id), 'aucun événement ne trahit le tueur');
-  assert.equal(g.stab(imp), false, 'recharge');
-  g.t += CFG.impostor.stabCooldown + 0.1;
-  assert.equal(g.stab(imp), true);
-  assert.equal(a.dead, true);
-  // un joueur achevé ne se relève plus
-  b.pos.x = a.pos.x; b.pos.z = a.pos.z; b.holdE = true;
-  g.updateRevive(CFG.revive.time + 1);
-  assert.equal(a.down, true);
-});
-
 test('imposteur : un survivant dehors suffit ; tous à terre = victoire de l\'imposteur', () => {
   let { g, a, b } = impostorGame(33);
   a.escaped = true; b.down = true;
@@ -754,24 +734,32 @@ function openDir(g, p, len = 7) {
   throw new Error('pas de direction dégagée');
 }
 
-test('imposteur : couteau seulement dans le dos ; vu par un témoin = démasqué, elle ne l\'ignore plus', () => {
+test('imposteur : tirer met à terre, tirer sur un joueur à terre l\'achève ; vu par un témoin = démasqué', () => {
   const { g, a, b, imp } = impostorGame(61);
-  a.inv.medkits = 0; a.floor = b.floor = imp.floor;
+  a.inv.medkits = 0; a.floor = imp.floor; b.floor = (imp.floor + 1) % g.levels.length;
+  imp.hasGun = true; imp.inv.ammo = 6; imp.weapon = 'pistol';
   const D = openDir(g, imp, 7);
-  // a juste devant l'imposteur, b à 5 m dans le prolongement (de l'autre côté de a)
-  imp.yaw = D.yaw; a.pos.x = imp.pos.x + D.x; a.pos.z = imp.pos.z + D.z;
-  b.floor = (imp.floor + 1) % g.levels.length; // témoin ailleurs d'abord
-  a.yaw = D.yaw + Math.PI; // a regarde l'imposteur
-  assert.equal(g.stabTarget(imp), null, 'de face : impossible');
-  a.yaw = D.yaw; // a tourne le dos
-  assert.equal(g.stabTarget(imp), a);
-  b.floor = imp.floor; b.pos.x = imp.pos.x + D.x * 5; b.pos.z = imp.pos.z + D.z * 5; b.yaw = D.yaw + Math.PI; // b regarde la scène
-  assert.ok(g.witnesses(imp).includes(b));
-  assert.equal(g.stab(imp), true);
-  assert.equal(imp.exposed, true);
-  assert.ok(g.events.some((e) => e.type === 'exposed' && e.pid === imp.id && e.by === b.id));
-  g.enemy.floor = imp.floor;
-  assert.ok(g.enemy.candidates.includes(imp), 'démasqué : elle le chasse aussi');
+  imp.yaw = D.yaw; a.pos.x = imp.pos.x + D.x * 3; a.pos.z = imp.pos.z + D.z * 3; a.yaw = D.yaw; // a de dos, personne ne regarde
+  assert.equal(g.shoot(imp), true);
+  assert.equal(a.down, true); assert.ok(!a.dead); assert.ok(!imp.exposed, 'personne n\'a vu');
+  g.t += 1;
+  assert.equal(g.shoot(imp), true);
+  assert.equal(a.dead, true, 'achevé');
+  assert.ok(g.events.some((e) => e.type === 'finished' && e.pid === a.id));
+  // un achevé ne se relève plus
+  b.floor = a.floor; b.pos.x = a.pos.x; b.pos.z = a.pos.z; b.holdE = true;
+  g.updateRevive(CFG.revive.time + 1);
+  assert.equal(a.down, true);
+  // nouveau tir sous les yeux de b : démasqué, et elle le chasse
+  const g2 = impostorGame(65), I = g2.imp, A = g2.a, B = g2.b;
+  A.inv.medkits = 0; A.floor = B.floor = I.floor; I.hasGun = true; I.inv.ammo = 6; I.weapon = 'pistol';
+  const D2 = openDir(g2.g, I, 7);
+  I.yaw = D2.yaw; A.pos.x = I.pos.x + D2.x * 3; A.pos.z = I.pos.z + D2.z * 3; A.yaw = D2.yaw;
+  B.pos.x = I.pos.x + D2.x * 6; B.pos.z = I.pos.z + D2.z * 6; B.yaw = D2.yaw + Math.PI; // b fait face à la scène
+  assert.equal(g2.g.shoot(I), true);
+  assert.equal(I.exposed, true);
+  g2.g.enemy.floor = I.floor;
+  assert.ok(g2.g.enemy.candidates.includes(I), 'démasqué : elle le chasse aussi');
 });
 
 test('imposteur : dans le noir, un témoin lointain ne voit rien', () => {
