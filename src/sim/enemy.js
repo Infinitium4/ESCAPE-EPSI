@@ -1,0 +1,446 @@
+// L'ennemie : machine à états lisible. Perception (vue/ouïe), décision et déplacement sont séparés.
+import { CFG } from './config.js';
+
+export const S = {
+  PATROL: 'patrouille',
+  SUSPICIOUS: 'méfiante',
+  INVESTIGATE: 'enquête',
+  CHASE: 'poursuite',
+  SEARCH: 'fouille',
+  CHECK_HIDING: 'ouvre une armoire',
+  CAPTURE: 'capture',
+};
+
+const angleDiff = (a, b) => {
+  let d = a - b;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  return d;
+};
+// Convention du jeu : avant = (-sin yaw, -cos yaw)
+const yawTo = (dx, dz) => Math.atan2(-dx, -dz);
+
+export class Enemy {
+  constructor(game) {
+    this.g = game;
+    this.floor = game.building.enemyFloor;
+    const s = this.level.enemyStart;
+    this.pos = { x: this.level.cx(s.c), z: this.level.cz(s.r) };
+    this.yaw = 0;
+    this.state = S.PATROL;
+    this.stateT = 0;
+    this.path = [];
+    this.target = null;
+    this.lastKnown = null;
+    this.suspicion = 0;
+    this.seeing = false;
+    this.dist = 99;
+    this.lastSeenT = -99;
+    this.loseT = 0;
+    this.waitT = 1;
+    this.searchPoints = [];
+    this.checkedWardrobes = new Set();
+    this.hideTarget = null;
+    this.openT = 0;
+    this.stepAcc = 0;
+    this.speedNow = 0;
+    this.stuckT = 0;
+    this.stuckRef = { x: this.pos.x, z: this.pos.z };
+    this.patrolIdx = -1;
+    this.sawLostT = 0;
+    this.pending = null; // montée/descente d'escalier en cours
+    this.awayT = 25 + this.g.rng() * 20; // délai avant de rejoindre l'étage du joueur
+    this.focus = null; // le joueur qu'elle traque
+    this.stunT = 0; this.hitCool = 0;
+  }
+
+  /** Touchée par un tir : sonnée un instant (pas tuée), puis elle fonce sur le tireur. Immunité courte contre le tir en rafale. */
+  shotBy(p) {
+    if (this.stunT > 0 || this.hitCool > 0) return;
+    this.stunT = CFG.gun.stun; this.hitCool = CFG.gun.immune + CFG.gun.stun;
+    this.focus = p; this.hideTarget = null; this.suspicion = 0.6;
+    this.lastKnown = { x: p.pos.x, z: p.pos.z };
+    this.setState(S.INVESTIGATE);
+    this.setPath(this.lastKnown);
+    this.g.events.push({ type: 'enemyStun', floor: this.floor });
+  }
+
+  get D() { return this.g.diff; }
+  /** Niveau où elle se trouve (pas forcément celui du joueur). */
+  get level() { return this.g.levels[this.floor]; }
+  /** Joueurs encore "en jeu" sur l'étage où elle se trouve. */
+  get candidates() { return this.g.players.filter((p) => !p.down && !p.escaped && p.floor === this.floor); }
+  get onPlayerFloor() { return this.candidates.length > 0; }
+  get focusPos() { return (this.focus || this.g.players.find((p) => !p.down && !p.escaped) || this.g.me).pos; }
+
+  setState(s) {
+    if (this.state === s) return;
+    this.state = s;
+    this.stateT = 0;
+    this.g.events.push({ type: 'enemyState', state: s });
+  }
+
+  setPath(target) {
+    this.target = { x: target.x, z: target.z };
+    this.path = this.level.findPath(this.pos, target) || [];
+    return this.path.length > 0;
+  }
+
+  // ---------- Perception ----------
+  sees(p) {
+    const E = CFG.enemy;
+    const dx = p.pos.x - this.pos.x, dz = p.pos.z - this.pos.z;
+    const dist = Math.hypot(dx, dz);
+    let range = E.vision * this.D.vision;
+    if (p.crouching) range *= E.crouchVisMul;
+    if (!p.flashlight) range *= E.darkVisMul;
+    const near = dist < E.senseRadius;
+    let visible = false;
+    if (!p.hidden && dist <= Math.max(range, E.senseRadius)) {
+      const inCone = Math.abs(angleDiff(yawTo(dx, dz), this.yaw)) < E.fov / 2;
+      if ((inCone || near) && this.level.los(this.pos.x, this.pos.z, p.pos.x, p.pos.z)) visible = true;
+    }
+    return { visible, dist, near, range };
+  }
+
+  evalSight(dt) {
+    const E = CFG.enemy;
+    let best = null;
+    for (const p of this.candidates) {
+      const r = this.sees(p);
+      if (r.visible && (!best || r.dist < best.dist)) best = { ...r, p };
+    }
+    if (best) {
+      this.focus = best.p;
+      this.dist = best.dist;
+    } else {
+      // pas de joueur en vue : on garde la distance au joueur suivi (pour l'ambiance sonore)
+      const f = this.focus && !this.focus.down && this.focus.floor === this.floor ? this.focus : null;
+      this.dist = f ? Math.hypot(f.pos.x - this.pos.x, f.pos.z - this.pos.z) : 99;
+    }
+    this.seeing = !!best;
+    if (best) {
+      const react = best.near ? 0.2 : E.react.min + (E.react.max - E.react.min) * Math.min(1, best.dist / best.range);
+      this.suspicion = Math.min(1, this.suspicion + dt / react);
+      this.lastKnown = { x: best.p.pos.x, z: best.p.pos.z };
+      this.lastSeenT = this.g.t;
+    } else {
+      this.suspicion = Math.max(0, this.suspicion - dt * E.suspicionDecay);
+    }
+    return this.seeing;
+  }
+
+  /** Appelée à chaque son émis. L'ennemie ne sait jamais où est le joueur "par magie". */
+  hear(s) {
+    if (s.floor !== this.floor) return;
+    if (s.source === 'enemy' || this.state === S.CAPTURE) return;
+    const dx = s.x - this.pos.x, dz = s.z - this.pos.z;
+    const dist = Math.hypot(dx, dz);
+    const runs = this.level.wallRuns(this.pos.x, this.pos.z, s.x, s.z);
+    const eff = s.radius * this.D.hearing * Math.pow(CFG.enemy.wallMuffle, runs);
+    if (dist > eff) return;
+    this.g.lastHeard = { x: s.x, z: s.z, type: s.type, t: this.g.t, dist, eff };
+    if (this.state === S.CHASE) {
+      if (this.seeing || this.g.t - this.lastSeenT < 1.0) return; // elle te voit déjà
+      this.lastKnown = { x: s.x, z: s.z };
+      this.loseT = 0;
+      this.setPath(this.lastKnown);
+      return;
+    }
+    if (this.state === S.CHECK_HIDING && s.type !== 'distraction') return;
+    this.lastKnown = { x: s.x, z: s.z };
+    this.hideTarget = null;
+    this.setState(S.INVESTIGATE);
+    this.setPath(this.lastKnown);
+  }
+
+  /** Le joueur vient de se cacher : si elle le voyait, elle sait dans quelle armoire. */
+  onPlayerHid(p, wardrobe) {
+    if (p.floor !== this.floor) return;
+    const tracking = (this.seeing && this.focus === p) || (this.state === S.CHASE && this.g.t - this.lastSeenT < 0.8);
+    if (!tracking) return;
+    this.hideTarget = wardrobe;
+    this.openT = 0;
+    this.suspicion = 0;
+    this.setState(S.CHECK_HIDING);
+    this.setPath(wardrobe.frontPos);
+  }
+
+  // ---------- Mouvement ----------
+  turnToward(yaw, dt) {
+    const d = angleDiff(yaw, this.yaw);
+    const step = CFG.enemy.turnRate * dt;
+    this.yaw += Math.abs(d) <= step ? d : Math.sign(d) * step;
+  }
+
+  follow(dt, speed) {
+    const L = this.level, r = CFG.enemy.radius;
+    while (this.path.length > 1 && L.walkableLine(this.pos, this.path[1], r)) this.path.shift();
+    const n = this.path[0];
+    if (!n) { this.speedNow = 0; return; }
+    const dx = n.x - this.pos.x, dz = n.z - this.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.3) { this.path.shift(); return; }
+    this.turnToward(yawTo(dx, dz), dt);
+    const step = Math.min(speed * dt, d);
+    this.pos.x += (dx / d) * step;
+    this.pos.z += (dz / d) * step;
+    L.resolveCircle(this.pos, r);
+    this.speedNow = speed;
+    this.openDoorsAhead(dx / d, dz / d);
+    this.stepAcc += step;
+    if (this.stepAcc > 1.1) {
+      this.stepAcc = 0;
+      this.g.events.push({ type: 'enemyStep', x: this.pos.x, z: this.pos.z, run: speed > 3, floor: this.floor });
+    }
+    this.checkStuck(dt);
+  }
+
+  openDoorsAhead(dirx, dirz) {
+    for (const d of this.level.doors.values()) {
+      if (d.open || d.locked) continue;
+      const dx = d.x - this.pos.x, dz = d.z - this.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1.7 && (dx * dirx + dz * dirz) / (dist || 1) > 0.2) {
+        d.open = true;
+        this.g.events.push({ type: 'door', door: { id: d.id, x: d.x, z: d.z }, floor: this.floor, open: true, by: 'enemy' });
+        this.g.emitSound({ x: d.x, z: d.z, radius: CFG.noise.doorOpen + 1, type: 'door', source: 'enemy', floor: this.floor });
+      }
+    }
+  }
+
+  checkStuck(dt) {
+    this.stuckT += dt;
+    if (this.stuckT < 1.2) return;
+    const moved = Math.hypot(this.pos.x - this.stuckRef.x, this.pos.z - this.stuckRef.z);
+    this.stuckRef = { x: this.pos.x, z: this.pos.z };
+    this.stuckT = 0;
+    if (moved < 0.15 && this.path.length && this.target) {
+      this.g.stuckCount = (this.g.stuckCount || 0) + 1;
+      if (!this.setPath(this.target)) this.path = [];
+    }
+  }
+
+  // ---------- Décision ----------
+  /** Le joueur vient de changer d'étage : elle le suit si elle le traquait. */
+  onPlayerChangedFloor(p, from, to, oldPos) {
+    if (this.floor !== from) {
+      this.awayT = Math.min(this.awayT, 20 + this.g.rng() * 20);
+      return;
+    }
+    // d'autres joueurs restent sur cet étage : elle ne les abandonne pas pour suivre celui qui part
+    if (this.candidates.some((o) => o !== p)) return;
+    this.pending = null;
+    this.path = [];
+    const dist = Math.hypot(oldPos.x - this.pos.x, oldPos.z - this.pos.z);
+    const chasing = (this.state === S.CHASE || this.seeing || this.g.t - this.lastSeenT < 2) && (!this.focus || this.focus === p);
+    const aware = chasing || ((this.state === S.INVESTIGATE || this.state === S.SUSPICIOUS || this.state === S.SEARCH) && dist < 14);
+    if (!aware) return;
+    const land = to.flight.landing;
+    // temps pour rejoindre l'escalier (à vol d'oiseau) + montée
+    const delay = chasing ? 1.2 + dist / (CFG.enemy.chase * this.D.chase) : 4 + dist / CFG.enemy.investigate;
+    this.pending = { t: delay, floor: to.floor, at: land, chase: chasing };
+    this.hideTarget = null;
+    this.suspicion = 0;
+    this.setState(S.PATROL);
+  }
+
+  /** Elle n'est pas sur l'étage du joueur : on ne simule que son déplacement entre étages. */
+  updateAway(dt) {
+    this.dist = 99; this.seeing = false; this.speedNow = 0;
+    this.suspicion = Math.max(0, this.suspicion - dt);
+    if (this.pending) {
+      this.pending.t -= dt;
+      if (this.pending.t > 0) return;
+      const pd = this.pending;
+      this.pending = null;
+      this.floor = pd.floor;
+      this.pos = { x: pd.at.x, z: pd.at.z };
+      this.path = [];
+      this.stuckRef = { x: this.pos.x, z: this.pos.z };
+      this.awayT = 25 + this.g.rng() * 25;
+      if (this.onPlayerFloor) {
+        this.g.events.push({ type: 'enemyArrive', x: this.pos.x, z: this.pos.z, floor: this.floor });
+        const fp = this.candidates[0].pos;
+        this.focus = this.candidates[0];
+        this.lastKnown = { x: fp.x, z: fp.z };
+        this.loseT = 0; this.suspicion = pd.chase ? 1 : 0.4;
+        if (pd.chase) { this.setState(S.CHASE); this.setPath(fp); }
+        else { this.setState(S.INVESTIGATE); this.setPath(this.lastKnown); }
+      } else this.setState(S.PATROL);
+      return;
+    }
+    this.awayT -= dt;
+    if (this.awayT > 0) return;
+    // Elle monte/descend toute seule vers l'étage du joueur, par un escalier au hasard
+    const live = this.g.players.filter((q) => !q.down && !q.escaped);
+    if (!live.length) { this.awayT = 10; return; }
+    const tp = live[Math.floor(this.g.rng() * live.length)];
+    const targetFloor = tp.floor;
+    const opts = this.g.levels[targetFloor].flights;
+    const st = opts[Math.floor(this.g.rng() * opts.length)];
+    if (!st) { this.awayT = 30; return; }
+    const land = st.landing;
+    this.floor = targetFloor;
+    this.pos = { x: land.x, z: land.z };
+    this.path = [];
+    this.awayT = 25 + this.g.rng() * 25;
+    this.g.events.push({ type: 'enemyArrive', x: this.pos.x, z: this.pos.z, floor: this.floor });
+    const p = tp;
+    this.lastKnown = { x: p.pos.x + (this.g.rng() - 0.5) * 10, z: p.pos.z + (this.g.rng() - 0.5) * 10 };
+    this.setState(S.INVESTIGATE);
+    if (!this.setPath(this.lastKnown)) this.nextPatrol();
+  }
+
+  update(dt) {
+    if (this.hitCool > 0) this.hitCool -= dt;
+    if (this.stunT > 0) { this.stunT -= dt; this.speedNow = 0; return; }
+    if (!this.onPlayerFloor) { this.updateAway(dt); return; }
+    const g = this.g, E = CFG.enemy;
+    this.stateT += dt;
+    this.speedNow = 0;
+    const visible = this.evalSight(dt);
+
+    // Transitions globales liées à la vue
+    if (this.suspicion >= 1 && this.state !== S.CHASE) {
+      this.hideTarget = null;
+      this.loseT = 0;
+      this.setState(S.CHASE);
+    } else if (visible && [S.PATROL, S.INVESTIGATE, S.SEARCH].includes(this.state) && this.suspicion > 0.05) {
+      this.sawLostT = 0;
+      this.setState(S.SUSPICIOUS);
+    }
+
+    switch (this.state) {
+      case S.PATROL: {
+        if (this.path.length) this.follow(dt, E.patrol);
+        else {
+          this.waitT -= dt;
+          this.yaw += Math.sin(g.t * 0.9) * 0.6 * dt;
+          if (this.waitT <= 0) this.nextPatrol();
+        }
+        break;
+      }
+      case S.SUSPICIOUS: {
+        if (this.lastKnown) this.turnToward(yawTo(this.lastKnown.x - this.pos.x, this.lastKnown.z - this.pos.z), dt);
+        if (!visible) {
+          this.sawLostT += dt;
+          if (this.sawLostT > 1.0) { this.setState(S.INVESTIGATE); this.setPath(this.lastKnown); }
+        } else this.sawLostT = 0;
+        break;
+      }
+      case S.INVESTIGATE: {
+        if (this.path.length) this.follow(dt, E.investigate);
+        else this.beginSearch(this.lastKnown || this.pos, 2);
+        break;
+      }
+      case S.CHASE: {
+        if (visible) {
+          this.loseT = 0;
+          this.repathT = (this.repathT || 0) - dt;
+          if (this.repathT <= 0 || !this.path.length) { this.setPath(this.focusPos); this.repathT = 0.3; }
+        } else this.loseT += dt;
+        this.follow(dt, E.chase * this.D.chase);
+        if (visible && this.dist < E.captureDist && this.focus) { this.capture(this.focus); break; }
+        if (!visible && this.loseT > E.loseTime * this.D.lose) this.beginSearch(this.lastKnown || this.pos, 2);
+        break;
+      }
+      case S.SEARCH: this.updateSearch(dt); break;
+      case S.CHECK_HIDING: this.updateCheckHiding(dt); break;
+    }
+  }
+
+  nextPatrol() {
+    const pts = this.level.patrol;
+    for (let tries = 0; tries < 6; tries++) {
+      const i = Math.floor(this.g.rng() * pts.length);
+      if (i === this.patrolIdx) continue;
+      this.patrolIdx = i;
+      if (this.setPath(pts[i])) break;
+    }
+    this.waitT = 1.5 + this.g.rng() * 2;
+  }
+
+  beginSearch(center, n) {
+    const L = this.level;
+    this.searchPoints = [{ x: center.x, z: center.z }];
+    const cc = L.cellOf(center.x), cr = L.cellOf(center.z);
+    for (let i = 0; i < n; i++) {
+      const c = cc + Math.floor(this.g.rng() * 7) - 3, r = cr + Math.floor(this.g.rng() * 7) - 3;
+      if (L.passable(c, r)) this.searchPoints.push({ x: L.cx(c), z: L.cz(r) });
+    }
+    this.checkedWardrobes.clear();
+    this.setState(S.SEARCH);
+    this.setPath(this.searchPoints.shift());
+    this.waitT = 1.8;
+  }
+
+  updateSearch(dt) {
+    if (this.path.length) { this.follow(dt, CFG.enemy.search); return; }
+    this.waitT -= dt;
+    this.yaw += Math.sin(this.g.t * 2.2) * 1.4 * dt; // regarde autour d'elle
+    if (this.waitT > 0) return;
+    // À chaque point : chance d'ouvrir une armoire proche (ne rend PAS les cachettes sûres à 100 %)
+    const w = this.nearestWardrobe(this.pos, 5);
+    if (w && !this.checkedWardrobes.has(w.id) && this.g.rng() < CFG.enemy.checkHideChance) {
+      this.checkedWardrobes.add(w.id);
+      this.hideTarget = w; this.openT = 0;
+      this.setState(S.CHECK_HIDING);
+      this.setPath(w.frontPos);
+      return;
+    }
+    const next = this.searchPoints.shift();
+    if (next) { this.setPath(next); this.waitT = 1.8; }
+    else { this.suspicion = 0; this.setState(S.PATROL); this.waitT = 1; this.path = []; }
+  }
+
+  nearestWardrobe(pos, maxD) {
+    let best = null, bd = maxD;
+    for (const w of this.level.wardrobes) {
+      const d = Math.hypot(w.x - pos.x, w.z - pos.z);
+      if (d < bd) { bd = d; best = w; }
+    }
+    return best;
+  }
+
+  updateCheckHiding(dt) {
+    const w = this.hideTarget;
+    if (!w) { this.setState(S.SEARCH); return; }
+    if (this.path.length) { this.follow(dt, CFG.enemy.investigate + 0.3); return; }
+    // Dernier pas, tout droit, jusqu'à se tenir devant l'armoire
+    const ex = w.exitPos.x - this.pos.x, ez = w.exitPos.z - this.pos.z, ed = Math.hypot(ex, ez);
+    if (ed > 0.3 && this.openT === 0) {
+      const step = Math.min((CFG.enemy.investigate + 0.3) * dt, ed);
+      this.pos.x += (ex / ed) * step; this.pos.z += (ez / ed) * step;
+      this.level.resolveCircle(this.pos, CFG.enemy.radius);
+      this.turnToward(yawTo(ex, ez), dt);
+      this.speedNow = CFG.enemy.investigate;
+      return;
+    }
+    this.turnToward(yawTo(w.x - this.pos.x, w.z - this.pos.z), dt);
+    if (this.openT === 0) this.g.events.push({ type: 'wardrobeOpen', wardrobe: w });
+    this.openT += dt;
+    if (this.openT >= CFG.enemy.wardrobeOpenTime) {
+      const victim = this.g.players.find((q) => q.hidden === w);
+      if (victim) this.capture(victim);
+      else { this.hideTarget = null; this.waitT = 1; this.setState(S.SEARCH); }
+    }
+  }
+
+  /** Elle attrape p : trousse de secours = il se relève et elle est sonnée ; sinon il est à terre (solo : perdu). */
+  capture(p) {
+    const r = this.g.downPlayer(p);
+    this.g.events.push({ type: 'enemyGrab', pid: p.id, res: r });
+    this.path = []; this.suspicion = 0; this.focus = null; this.hideTarget = null;
+    if (r === 'saved') {
+      // elle recule un peu, hébétée ; le joueur sort de l'armoire s'il y était
+      if (p.hidden) { p.pos.x = p.hidden.exitPos.x; p.pos.z = p.hidden.exitPos.z; p.hidden = null; }
+      this.stunT = 2.5;
+      this.setState(S.SEARCH);
+      this.searchPoints = []; this.waitT = 2;
+    } else {
+      this.setState(S.SEARCH);
+      this.searchPoints = []; this.waitT = 3;
+    }
+  }
+}

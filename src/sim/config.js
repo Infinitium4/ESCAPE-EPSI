@@ -1,0 +1,75 @@
+// Toutes les valeurs d'équilibrage au même endroit (pas de "magic numbers" dans la logique).
+export const CFG = {
+  player: {
+    radius: 0.35,
+    walk: 2.6,
+    sprint: 4.6,
+    crouch: 1.3,
+    accel: 14,
+    eye: 1.65,
+    eyeCrouch: 1.05,
+    stamina: { max: 100, drain: 24, regen: 15, regenDelay: 1.0, minToSprint: 20 },
+    stepDist: { walk: 1.6, sprint: 2.1, crouch: 1.2 },
+    interactRange: 2.4,
+    startBottles: 2,
+    startBatteries: 1,
+  },
+  // Rayon (en mètres) dans lequel un son peut être entendu par l'ennemie.
+  noise: {
+    walk: 5.5,
+    sprint: 11,
+    crouch: 2.2,
+    doorOpen: 5,
+    doorClose: 8,
+    unlock: 8,
+    bottle: 17,
+    wardrobe: 3,
+    locked: 3,
+    throwSelf: 1.5,
+  },
+  enemy: {
+    radius: 0.38,
+    patrol: 1.7,
+    investigate: 2.3,
+    search: 2.0,
+    chase: 3.6,
+    vision: 13, // mètres
+    fov: (105 * Math.PI) / 180,
+    crouchVisMul: 0.6,
+    darkVisMul: 0.7, // lampe éteinte = plus difficile à repérer
+    senseRadius: 1.8, // elle te "sent" à très courte portée
+    react: { min: 0.3, max: 1.3 }, // secondes pour te repérer (proche -> loin)
+    suspicionDecay: 0.5,
+    loseTime: 3.5,
+    wallMuffle: 0.55, // chaque mur traversé réduit la portée sonore
+    captureDist: 1.05,
+    checkHideChance: 0.35,
+    turnRate: 6,
+    wardrobeOpenTime: 1.0,
+  },
+  bottle: { range: 10, speed: 14 },
+  flashlight: { drain: 1 / 200, low: 0.2, batteryGain: 0.65 }, // la batterie dure ~200 s de lampe allumée
+  items: { maxBottles: 5, maxBatteries: 3, maxMedkits: 2 },
+  revive: { time: 3, reach: 2.2, hp: 1 },
+  gun: { range: 30, noise: 38, stun: 3.5, immune: 9, cooldown: 0.45, ammoMax: 24, pack: 6, radius: 0.5 },
+  quest: { fuses: 3, powerNoise: 40 },
+};
+
+// Presets de difficulté : multiplicateurs appliqués à l'ennemie.
+export const DIFFICULTY = {
+  facile: { vision: 0.8, hearing: 0.8, chase: 0.9, lose: 0.8 },
+  normal: { vision: 1, hearing: 1, chase: 1, lose: 1 },
+  cauchemar: { vision: 1.2, hearing: 1.25, chase: 1.05, lose: 1.3 },
+};
+
+// Petit PRNG déterministe (utile pour les tests).
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
