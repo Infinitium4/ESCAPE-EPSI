@@ -12,6 +12,7 @@ import { Game } from '../src/sim/game.js';
 import { mulberry32, CFG, rollNight, VARIANTS } from '../src/sim/config.js';
 import { makeSnapshot } from '../src/sim/netstate.js';
 import { normSkin } from '../src/sim/skins.js';
+import { isSecret } from '../src/sim/secretKey.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 3000;
@@ -167,6 +168,10 @@ export function createServer({ port = PORT, host = HOST, htmlPath = path.join(RO
           send(ws, { t: 'ab', a: m.a, ok, cd: m.a === 'lure' ? I.lureCooldown : I.trapCooldown });
         }
         else if (m.a === 'switch' && typeof m.w === 'string') game.switchWeapon(p, m.w);
+      } else if (m.t === 'adm' && isSecret(m.k)) { // menu caché : seulement avec le bon code
+        if (m.a === 'give') game.giveAll(p);
+        else if (m.a === 'inf') p.infAmmo = !!m.on;
+        log(`[menu] ${me.name} : ${m.a}${m.a === 'inf' ? (m.on ? ' oui' : ' non') : ''}`);
       }
     });
     ws.on('close', () => {

@@ -13,6 +13,7 @@ import { Dust } from './render/dust.js';
 import { normSkin, randomSkin } from './sim/skins.js';
 import { SkinEditor } from './render/skinEditor.js';
 import { NOTES } from './sim/notes.js';
+import { installSecret } from './secret.js';
 
 const domCache = Object.create(null);
 const $ = (id) => domCache[id] || (domCache[id] = document.getElementById(id)); // le HUD lit ~30 éléments par image
@@ -32,8 +33,8 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x03050a);
 scene.fog = new THREE.FogExp2(0x020306, 0.06);
 // très peu de lumière ambiante : on doit pouvoir deviner les volumes, pas les voir
-scene.add(new THREE.AmbientLight(0x1b2233, 0.22));
-scene.add(new THREE.HemisphereLight(0x26304a, 0x0d0907, 0.16));
+const ambLight = new THREE.AmbientLight(0x1b2233, 0.22), hemiLight = new THREE.HemisphereLight(0x26304a, 0x0d0907, 0.16);
+scene.add(ambLight, hemiLight);
 
 const camera = new THREE.PerspectiveCamera(74, 1, 0.05, 60);
 camera.rotation.order = 'YXZ';
@@ -346,6 +347,7 @@ function pause() {
   mode = 'paused'; $('pauseText').textContent = net ? 'La partie continue pour les autres : cache-toi vite !' : "L'école attend."; show('pause', true);
 }
 function resume() { show('pause', false); mode = 'playing'; last = performance.now(); lock(); }
+const secret = installSecret({ game: () => game, net: () => net, lights: [ambLight, hemiLight], fog: scene.fog, onClose: () => { if (mode === 'paused') resume(); } });
 function banner(t, ms = 3500) { const b = $('banner'); b.textContent = t; b.classList.toggle('on', !!t); clearTimeout(banner.t); if (t) banner.t = setTimeout(() => b.classList.remove('on'), ms); }
 
 $('playBtn').onclick = () => { net?.close(); net = null; startGame(); lock(); };
@@ -987,6 +989,7 @@ function frame(now) {
     if (deadT > 1.7 && !$('dead').classList.contains('show')) { document.exitPointerLock?.(); show('dead', true); }
   }
   updateCamera(rawDt);
+  secret.frame(game, camera.rotation.y);
   { // fondu au noir en haut / en bas de la volée
     const sp = game.me.stairProgress;
     if (sp > 0.02) { $('fade').style.opacity = Math.max(0, Math.min(1, (sp - 0.62) / 0.3)); fadeOn = true; }

@@ -220,6 +220,7 @@ export class Enemy {
     if (p.crouching) range *= E.crouchVisMul;
     if (!p.flashlight) range *= E.darkVisMul;
     if (this.V.blind) range = this.V.blind * (p.crouching ? 0.6 : 1); // l'Aveugle : elle « sent » tout près, dans toutes les directions
+    if (p === this.g.me && this.g.cheat?.invis) return { visible: false, dist, near: false, range };
     const near = dist < E.senseRadius;
     let visible = false;
     if (!p.hidden && dist <= Math.max(range, E.senseRadius)) {
@@ -470,6 +471,7 @@ export class Enemy {
     if (this.state === S.FLEE || this.state === S.REGEN) { this.stateT += dt; this.updateFlee(dt); return; }
     if (this.hurtT > CFG.enemy.passiveDelay) this.hp = Math.min(CFG.enemy.hp, this.hp + CFG.enemy.passiveRegen * dt);
     if (this.stunT > 0) { this.stunT -= dt; this.speedNow = 0; return; }
+    if (this.g.cheat?.freeze) { this.speedNow = 0; return; }
     if (!this.onPlayerFloor || (this.pending && this.pending.goTo)) { this.updateAway(dt); return; }
     const g = this.g, E = CFG.enemy;
     this.stateT += dt;
@@ -665,7 +667,7 @@ export class Enemy {
 
   /** Elle attrape p : trousse de secours = il se relève et elle est sonnée ; sinon il est à terre (solo : perdu). */
   capture(p) {
-    if (ignores(p)) { this.focus = null; return; }
+    if (ignores(p) || (p === this.g.me && this.g.cheat?.god)) { this.focus = null; return; }
     const r = this.g.downPlayer(p);
     this.g.events.push({ type: 'enemyGrab', pid: p.id, res: r });
     this.path = []; this.suspicion = 0; this.focus = null; this.hideTarget = null;

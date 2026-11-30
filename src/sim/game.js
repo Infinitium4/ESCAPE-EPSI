@@ -494,7 +494,7 @@ export class Game {
       this.updateEndConditions();
     }
     for (const p of this.players) {
-      if (p.flashlight && !p.hidden && !p.down && this.mode !== 'client') {
+      if (p.flashlight && !p.hidden && !p.down && this.mode !== 'client' && !(p === this.me && this.cheat?.battery)) {
         p.battery = Math.max(0, p.battery - CFG.flashlight.drain * dt);
         if (p.battery <= 0) p.flashlight = false;
       }
@@ -529,14 +529,16 @@ export class Game {
       if (p.staminaDelay === 0) p.stamina = Math.min(P.stamina.max, p.stamina + P.stamina.regen * dt);
     }
 
-    const speed = p.sprinting ? P.sprint : p.crouching ? P.crouch : P.walk;
+    const C = p === this.me ? this.cheat : null; // menu caché (client seulement ; le serveur n'en a pas)
+    if (C?.stamina) { p.stamina = P.stamina.max; p.exhausted = false; }
+    const speed = (p.sprinting ? P.sprint : p.crouching ? P.crouch : P.walk) * (C?.speed || 1);
     const k = Math.min(1, P.accel * dt);
     p.vel.x += (wx * speed - p.vel.x) * k;
     p.vel.z += (wz * speed - p.vel.z) * k;
     const ox = p.pos.x, oz = p.pos.z;
     p.pos.x += p.vel.x * dt;
     p.pos.z += p.vel.z * dt;
-    L.resolveCircle(p.pos, P.radius);
+    if (!C?.noclip) L.resolveCircle(p.pos, P.radius);
     // Escalier : on monte à pied une volée de marches ; tout en haut (ou en bas), on change d'étage
     const fl = L.flightAt(L.cellOf(p.pos.x), L.cellOf(p.pos.z));
     if (fl) {
@@ -920,6 +922,13 @@ export class Game {
   }
 
   /** Changer d'arme (touches 1-5 / molette). */
+  /** Menu caché : toutes les armes et de quoi tirer (solo, ou serveur après vérification du code). */
+  giveAll(p) {
+    p.hasGun = p.hasShotgun = p.hasRifle = true;
+    Object.assign(p.inv, { ammo: 99, shells: 40, rifle: 300, grenades: 9, c4: 5, medkits: Math.max(p.inv.medkits, 5), batteries: Math.max(p.inv.batteries, 5), bottles: Math.max(p.inv.bottles, 9) });
+    p.battery = 1;
+  }
+
   switchWeapon(p, w) {
     if (this.state !== 'playing' || p.down || p.hidden || !CFG.weapons[w] || !this.owns(p, w)) return false;
     this.setWeapon(p, w);
@@ -968,7 +977,7 @@ export class Game {
     if (w === 'grenade') return this.throwGrenade(p);
     if (w === 'c4') return this.useC4(p);
     if (p.inv[W.ammo] <= 0) { this.events.push({ type: 'dryfire', pid: p.id, w }); return false; }
-    p.inv[W.ammo]--;
+    if (!p.infAmmo) p.inv[W.ammo]--; // infAmmo : menu caché
     const rays = W.pellets || 1;
     let enemyHits = 0, first = null;
     const victims = new Set(), imp = [];
@@ -1113,7 +1122,7 @@ export class Game {
   throwGrenade(p) {
     const W = CFG.weapons.grenade;
     if (p.inv.grenades <= 0) return false;
-    p.inv.grenades--;
+    if (!p.infAmmo) p.inv.grenades--;
     const t = this.throwTarget(p, W.throwRange);
     const dist = Math.hypot(t.x - p.pos.x, t.z - p.pos.z);
     const g = { id: (this.nadeId = (this.nadeId || 0) + 1), sx: p.pos.x, sz: p.pos.z, tx: t.x, tz: t.z, t: 0, dur: 0.25 + dist / W.speed, fuse: W.fuse, floor: p.floor, owner: p.id, landed: false };
@@ -1154,7 +1163,7 @@ export class Game {
     }
     if (p.inv.c4 <= 0) return false;
     const t = this.throwTarget(p, 0.8);
-    p.inv.c4--;
+    if (!p.infAmmo) p.inv.c4--;
     const c = { id: (this.chargeId = (this.chargeId || 0) + 1), floor: p.floor, x: t.x, z: t.z, owner: p.id };
     this.charges.push(c);
     p.charge = c;
