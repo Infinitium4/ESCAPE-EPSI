@@ -4,17 +4,37 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>La Gardienne</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Nosifer&family=Special+Elite&display=swap" rel="stylesheet" />
 <style>
   :root { --txt:#e9dfcf; --dim:#9d9181; --red:#b3261e; --gold:#e8c46a; }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; background:#000; overflow:hidden; font-family: Georgia, 'Times New Roman', serif; color:var(--txt); user-select:none; }
   canvas#game { position:fixed; inset:0; width:100%; height:100%; display:block; }
   .layer { position:fixed; inset:0; pointer-events:none; }
-  #vignette { background: radial-gradient(ellipse at center, rgba(0,0,0,0) 50%, rgba(0,0,0,.6) 100%); }
+  body.post #vignette, body.post #grain { display:none; }
+  #vignette { background: radial-gradient(ellipse at center, rgba(0,0,0,0) 38%, rgba(0,0,0,.78) 100%); }
   #grain { opacity:.09; mix-blend-mode:overlay; background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); animation: grain .5s steps(4) infinite; }
   @keyframes grain { 0%{transform:translate(0,0)} 25%{transform:translate(-3%,2%)} 50%{transform:translate(2%,-3%)} 75%{transform:translate(-2%,-1%)} 100%{transform:translate(0,0)} }
   #redflash { background: radial-gradient(ellipse at center, rgba(120,0,0,0) 30%, rgba(150,10,10,.9) 100%); opacity:0; transition: opacity .25s; }
+  #night { position:fixed; left:50%; top:22%; transform:translateX(-50%); text-align:center; opacity:0; transition:opacity 1.2s; pointer-events:none; z-index:4; max-width:min(640px, 92vw); text-shadow:0 2px 12px #000; }
+  #night.on { opacity:1; }
+  #night small { display:block; letter-spacing:.5em; text-transform:uppercase; font-size:12px; color:var(--dim); }
+  #night b { display:block; font-size:clamp(34px, 6vw, 58px); letter-spacing:.12em; text-transform:uppercase; color:#c0322a; margin:.15em 0 .2em; font-weight:700; }
+  #night span { display:block; font-style:italic; color:var(--txt); font-size:16px; line-height:1.45; }
+  #night ul { list-style:none; padding:0; margin:14px 0 0; font-size:14px; color:var(--dim); letter-spacing:.04em; }
+  #night li::before { content:'— '; color:#c0322a; }
   #fade { background:#000; opacity:0; transition: opacity .18s; z-index:5; }
+  /* HUD discret : ce qui n'a pas changé depuis quelques secondes s'efface (Tab maintenu = tout afficher) */
+  .hud-fade { transition:opacity 1.2s; } .hud-fade.idle { opacity:0 !important; }
+  #note { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%) rotate(-1.2deg); width:min(460px,86vw); padding:28px 32px 24px; display:none;
+    background:linear-gradient(170deg,#e6dfcb,#cfc6ad); color:#2a2420; font:17px/1.55 "Segoe Print","Bradley Hand","Comic Sans MS",cursive; box-shadow:0 12px 50px rgba(0,0,0,.85); white-space:pre-wrap; }
+  #note.on { display:block; } #note h3 { margin:0 0 12px; font:13px Georgia,serif; letter-spacing:.2em; text-transform:uppercase; color:#6a5a48; }
+  #note small { display:block; margin-top:16px; font:11px Georgia,serif; color:#7a6a58; letter-spacing:.1em; }
+  #guide { position:fixed; top:14px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:10px; font-size:14px; letter-spacing:.06em; color:var(--gold); text-shadow:0 1px 4px #000; opacity:.85; pointer-events:none; white-space:nowrap; }
+  #guide b { display:inline-block; font-size:22px; line-height:1; transition:transform .08s linear; }
+  #guide.off { display:none; }
   #floorLabel { position:fixed; top:16px; right:20px; font-size:15px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim); text-shadow:0 1px 4px #000; }
   #hideview { background:
       linear-gradient(#000 0 0) top / 100% 36% no-repeat,
@@ -55,16 +75,6 @@
   /* écrans */
   .screen { position:fixed; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; text-align:center; background:rgba(0,0,0,.82); z-index:10; padding:24px; }
   .screen.show { display:flex; }
-  .skinwrap { display:flex; gap:28px; align-items:flex-start; flex-wrap:wrap; justify-content:center; max-height:62vh; overflow:auto; }
-  .skinprev canvas { width:220px; height:300px; background:radial-gradient(#2a2d36,#0d0e11); border:1px solid rgba(233,223,207,.25); cursor:grab; touch-action:none; display:block; }
-  .skinprev select, .skinctl select { background:#111; color:var(--txt); border:1px solid rgba(233,223,207,.4); font:inherit; padding:3px 6px; margin:4px 0; }
-  .skinctl { display:flex; flex-direction:column; gap:3px; text-align:left; width:380px; font-size:14px; }
-  .skinctl label { display:flex; justify-content:space-between; gap:12px; align-items:center; pointer-events:auto; }
-  .skinctl input[type=range] { width:150px; pointer-events:auto; }
-  .swrow { display:flex; flex-wrap:wrap; gap:5px; align-items:center; pointer-events:auto; } .swrow span { width:84px; }
-  .sw { width:20px; height:20px; border:1px solid rgba(233,223,207,.5); cursor:pointer; padding:0; pointer-events:auto; }
-  .skinctl input[type=color] { width:26px; height:22px; padding:0; border:0; background:none; pointer-events:auto; }
-
   .screen h1 { font-size:clamp(36px,7vw,76px); letter-spacing:.14em; margin:0 0 8px; font-weight:normal; text-transform:uppercase; }
   .screen h2 { font-size:clamp(28px,5vw,54px); letter-spacing:.12em; margin:0 0 10px; font-weight:normal; }
   .screen p { color:var(--dim); max-width:560px; line-height:1.6; margin:6px 0; }
@@ -76,13 +86,88 @@
   .opts label { display:flex; align-items:center; gap:8px; }
   .opts select, .opts input { accent-color:#c2a05a; background:#15120f; color:var(--txt); border:1px solid #4a4036; padding:3px 6px; font:inherit; }
   #dead h2 { color:#c4302a; }
+  /* ---------- menu principal : la scène 3D vit derrière, le menu à gauche ---------- */
+  :root { --type: 'Special Elite', 'Courier New', monospace; --blood:#8e1410; }
+  .screen.menu { background: linear-gradient(90deg, rgba(0,0,0,.94) 0%, rgba(0,0,0,.72) 32%, rgba(0,0,0,.15) 62%, rgba(0,0,0,0) 100%); align-items:stretch; justify-content:flex-start; text-align:left; padding:0; }
+  .menu-left { position:relative; z-index:2; display:flex; flex-direction:column; justify-content:center; gap:34px; padding:6vh 0 6vh 7vw; width:min(560px, 100%); height:100%; }
+  .title { position:relative; line-height:.9; animation: flick 7s infinite; }
+  .title .t1 { display:block; font: 22px var(--type); letter-spacing:.6em; color:#a99a86; margin-left:.3em; }
+  .title .t2 { position:relative; display:inline-block; font-family:'Nosifer', 'Creepster', Impact, serif; font-size:clamp(38px, 5.5vw, 76px); color:#c21d14; letter-spacing:.02em;
+    text-shadow: 0 0 18px rgba(194,29,20,.45), 0 3px 0 #2a0505, 0 0 60px rgba(120,0,0,.35); }
+  /* glitch : deux copies décalées qui sautent de temps en temps */
+  .title .t2::before, .title .t2::after { content: attr(data-text); position:absolute; left:0; top:0; width:100%; overflow:hidden; opacity:0; }
+  .title .t2::before { color:#5cf3ff; transform:translate(-3px,0); clip-path:inset(20% 0 55% 0); animation: glitch 5.3s infinite steps(1); mix-blend-mode:screen; }
+  .title .t2::after { color:#ff2a1a; transform:translate(3px,1px); clip-path:inset(60% 0 10% 0); animation: glitch 4.1s infinite steps(1) .7s; }
+  @keyframes glitch { 0%,93%,100% { opacity:0 } 94% { opacity:.8; transform:translate(-5px,1px) } 96% { opacity:.6; transform:translate(4px,-1px) } 98% { opacity:0 } }
+  @keyframes flick { 0%,18%,20%,61%,63%,100% { opacity:1 } 19% { opacity:.35 } 62% { opacity:.6 } 62.5% { opacity:.2 } }
+  .title .sub { margin-top:16px; font:14px var(--type); letter-spacing:.18em; color:#8f8474; text-transform:uppercase; }
+  .drip { position:absolute; top:calc(22px + .78em); width:3px; height:0; border-radius:0 0 3px 3px; background:linear-gradient(#a3160f, #5a0806); animation: drip 9s infinite ease-in; font-size:clamp(38px, 5.5vw, 76px); }
+  .drip::after { content:''; position:absolute; left:-2px; bottom:-6px; width:7px; height:8px; border-radius:50%; background:#7a0c08; }
+  @keyframes drip { 0% { height:0; opacity:1 } 60% { height:46px; opacity:1 } 80% { height:52px; opacity:.9 } 100% { height:58px; opacity:0 } }
+  .menu-items { display:flex; flex-direction:column; align-items:flex-start; gap:6px; }
+  .mi { pointer-events:auto; cursor:pointer; background:none; border:0; padding:6px 0 6px 0; font:clamp(20px,2.3vw,28px) var(--type); letter-spacing:.14em; text-transform:uppercase; color:#cfc5b3; position:relative; transition: color .15s, transform .15s, text-shadow .15s; text-align:left; }
+  .mi::before { content:'▸'; position:absolute; left:-30px; opacity:0; color:#c21d14; transition:opacity .15s; }
+  .mi:hover, .mi.active { color:#e5342a; transform:translateX(12px); text-shadow:0 0 14px rgba(229,52,42,.55); animation: jitter .18s infinite; }
+  .mi:hover::before, .mi.active::before { opacity:1; }
+  @keyframes jitter { 0% { transform:translate(12px,0) } 50% { transform:translate(13px,-1px) } 100% { transform:translate(11px,1px) } }
+  .menu-foot { font:12px var(--type); color:#6f6658; letter-spacing:.08em; line-height:1.7; }
+  .panel { position:absolute; z-index:3; right:4vw; top:50%; width:min(470px, 40vw); max-height:86vh; overflow:auto; transform:translate(30px,-50%); opacity:0; pointer-events:none;
+    background:linear-gradient(160deg, rgba(20,15,13,.93), rgba(8,6,6,.96)); border-left:3px solid var(--blood); padding:26px 30px 22px; box-shadow:0 20px 60px rgba(0,0,0,.8), inset 0 0 80px rgba(80,0,0,.18);
+    transition: opacity .3s, transform .3s; text-align:left; font-family:var(--type); }
+  .panel.open { opacity:1; transform:translate(0,-50%); pointer-events:auto; }
+  .panel h3 { margin:0 0 14px; font:24px var(--type); letter-spacing:.16em; text-transform:uppercase; color:#e0d5c2; }
+  .panel h3 small { display:block; margin-top:4px; font-size:12px; color:#8f8474; letter-spacing:.12em; }
+  .panel p { color:#a89c8a; font-size:14px; line-height:1.6; margin:8px 0; max-width:none; }
+  .panel p.story { font-size:15px; color:#cfc5b3; } .panel p.dim { color:#8f8474; font-style:italic; }
+  .panel code { color:#e8c46a; }
+  .panel .field { display:flex; flex-direction:column; gap:5px; margin:12px 0; font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:#8f8474; }
+  .panel .field input, .panel select { background:#0e0b0a; color:#e9dfcf; border:1px solid #3d2a25; padding:9px 11px; font:15px var(--type); outline:none; }
+  .panel .field input:focus { border-color:#a3160f; }
+  .panel .opts { justify-content:flex-start; flex-direction:column; align-items:flex-start; gap:14px; font-size:14px; color:#b3a794; }
+  .panel .keys { grid-template-columns:auto 1fr; font-size:13.5px; gap:8px 18px; }
+  .panel .keys b { font-family:var(--type); color:#e5342a; }
+  .panel .btn { margin-top:14px; font-family:var(--type); }
+  .back { pointer-events:auto; cursor:pointer; display:block; margin-top:20px; background:none; border:0; padding:0; font:14px var(--type); letter-spacing:.16em; text-transform:uppercase; color:#8f8474; }
+  .back:hover { color:#e5342a; }
+  .btn { font-family: var(--type); }
+  .btn:hover { border-color:#c21d14; color:#ff5a4c; background:rgba(120,10,6,.18); text-shadow:0 0 10px rgba(229,52,42,.5); }
+  .screen h2 { font-family: var(--type); text-transform:uppercase; }
+  #dead h2 { font-family:'Nosifer', Impact, serif; text-transform:none; text-shadow:0 0 20px rgba(194,29,20,.5); }
+  /* atelier de personnage */
+  .panel.wide { width:min(880px, calc(100vw - 8vw - 300px)); min-width:min(640px, 92vw); }
+  .screen.menu.wideopen .menu-left { opacity:.12; transition:opacity .3s; }
+  .atelier { display:grid; grid-template-columns: minmax(220px, 42%) 1fr; gap:22px; align-items:stretch; }
+  .aprev { position:relative; display:flex; flex-direction:column; align-items:center; background:radial-gradient(ellipse at 50% 70%, rgba(120,20,14,.25), rgba(0,0,0,0) 70%); }
+  .aprev canvas { width:100%; height:min(52vh, 440px); cursor:grab; touch-action:none; }
+  .aprev canvas:active { cursor:grabbing; }
+  .ahint { font-size:11px; color:#6f6658; letter-spacing:.08em; margin-top:2px; }
+  .abtns { display:flex; gap:8px; margin-top:10px; }
+  .atabs { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:14px; border-bottom:1px solid #3d2a25; }
+  .atabs button { pointer-events:auto; cursor:pointer; background:none; border:0; border-bottom:2px solid transparent; padding:7px 10px; font:13px var(--type); letter-spacing:.1em; text-transform:uppercase; color:#8f8474; }
+  .atabs button:hover { color:#e0d5c2; } .atabs button.on { color:#e5342a; border-bottom-color:#c21d14; }
+  .abody { max-height:min(52vh, 440px); overflow:auto; padding-right:6px; }
+  .arow { margin:0 0 14px; } .alabel { font-size:11px; letter-spacing:.16em; text-transform:uppercase; color:#8f8474; margin-bottom:7px; }
+  .abox { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .chip { pointer-events:auto; cursor:pointer; background:#120e0d; color:#cfc5b3; border:1px solid #3d2a25; padding:6px 10px; font:13px var(--type); letter-spacing:.04em; transition:all .12s; }
+  .chip:hover { border-color:#8e1410; color:#fff; } .chip.on { background:#5a0d09; border-color:#c21d14; color:#fff; }
+  .sw { pointer-events:auto; cursor:pointer; width:24px; height:24px; border:1px solid #3d2a25; padding:0; border-radius:3px; }
+  .sw:hover { transform:scale(1.12); } .sw.on { outline:2px solid #e5342a; outline-offset:2px; }
+  .abox input[type=color] { width:34px; height:26px; padding:0; border:1px solid #3d2a25; background:#120e0d; cursor:pointer; }
+  .abox input[type=number] { width:80px; background:#0e0b0a; color:#e9dfcf; border:1px solid #3d2a25; padding:6px 8px; font:14px var(--type); }
+  @media (max-width: 760px) {
+    .atelier { grid-template-columns:1fr; } .aprev canvas { height:34vh; }
+    .menu-left { padding:5vh 24px; }
+    .panel { right:16px; left:16px; width:auto; }
+    .screen.menu { background:rgba(0,0,0,.7); }
+  }
+
   .tiny { font-size:12px; opacity:.7; margin-top:14px; }
   .btn.small { font-size:14px; padding:8px 20px; margin-top:12px; }
   .row { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
   .coop { margin-top:16px; padding:12px 16px; border:1px solid #3a3228; border-radius:6px; display:flex; flex-direction:column; gap:8px; align-items:center; background:rgba(255,255,255,.03); }
   .coop input { background:#15120f; color:var(--txt); border:1px solid #4a4036; padding:6px 9px; font:inherit; width:210px; }
-  #lobbyList { list-style:none; padding:0; margin:14px 0; display:flex; gap:12px; flex-wrap:wrap; justify-content:center; }
-  #lobbyList li { display:flex; flex-direction:column; align-items:center; gap:6px; min-width:110px; padding:10px 12px; border:1px solid #3a3228; margin:5px 0; border-radius:4px; background:rgba(255,255,255,.04); text-align:left; }
+  #lobbyList { list-style:none; padding:0; margin:14px 0; min-width:260px; }
+  #lobbyList li { padding:7px 12px; border:1px solid #3a3228; margin:5px 0; border-radius:4px; background:rgba(255,255,255,.04); text-align:left; }
   #lobbyList li.me { border-color:var(--gold); color:var(--gold); }
   #quests { position:absolute; left:24px; top:92px; max-width:330px; font-size:13px; color:var(--dim); line-height:1.45; }
   #quests div { margin:2px 0; } #quests .done { color:#8fb08a; text-decoration:line-through; opacity:.75; } #quests .opt { font-style:italic; }
@@ -96,17 +181,32 @@
   #downed small { display:block; font-size:14px; opacity:.8; margin-top:8px; letter-spacing:.05em; }
   #reviveBar { width:220px; height:6px; background:rgba(255,255,255,.2); margin-top:12px; border-radius:3px; overflow:hidden; } #reviveBar i { display:block; height:100%; width:0; background:#e8c46a; }
   #banner { position:absolute; left:50%; top:16%; transform:translateX(-50%); font-size:22px; letter-spacing:.14em; text-transform:uppercase; text-align:center; opacity:0; transition:opacity .5s; color:var(--gold); text-shadow:0 2px 10px #000; }
-  #banner.on { opacity:1; animation: bannerIn .5s cubic-bezier(.2,1.4,.4,1); }
-  @keyframes bannerIn { from { transform:translateX(-50%) translateY(-18px) scale(.9); opacity:0; } to { transform:translateX(-50%) translateY(0) scale(1); opacity:1; } }
-  @keyframes bump { 0% { transform:scale(1); } 35% { transform:scale(1.28); background:rgba(232,196,106,.35); } 100% { transform:scale(1); } }
-  .slot.bump { animation: bump .45s ease-out; }
-  @keyframes pop { from { transform:translateX(-50%) scale(.85); opacity:0; } to { transform:translateX(-50%) scale(1); opacity:1; } }
-  #prompt.on { animation: pop .14s ease-out; }
-  #msg.on { animation: pop .3s ease-out; }
-  @keyframes blink { 50% { opacity:.25; } }
-  #battery.low { animation: blink .7s infinite; }
-  #team .down { animation: blink 1s infinite; }
-  #quests .done { transition: color .6s; }
+  #banner.on { opacity:1; }
+  /* rôle : une ligne discrète, même aspect pour tout le monde (rien ne se voit de loin sur l'écran) */
+  #role { position:absolute; left:50%; bottom:88px; transform:translateX(-50%); font-size:12px; letter-spacing:.06em; color:var(--dim); opacity:0; transition:opacity 1.2s; pointer-events:none; white-space:nowrap; text-shadow:0 1px 3px #000; }
+  #role.on { opacity:.75; }
+  #impHud { position:absolute; left:20px; bottom:122px; font-size:12px; letter-spacing:.05em; color:var(--dim); display:none; opacity:.7; text-shadow:0 1px 3px #000; }
+  #impHud { white-space:pre; line-height:1.6; }
+  #impHud.ready { opacity:1; } #impHud.on { display:block; } #impHud.seen { color:#c9a27a; opacity:1; }
+  .skin { display:flex; gap:14px; align-items:center; justify-content:center; flex-wrap:wrap; }
+  .skin canvas { width:64px; height:96px; }
+  .skin .opts { display:flex; flex-direction:column; gap:5px; font-size:12px; }
+  .skin .sw { display:flex; gap:4px; align-items:center; }
+  .skin .sw button { width:18px; height:18px; border:1px solid #4a4036; border-radius:3px; padding:0; cursor:pointer; }
+  .skin .sw button.on { outline:2px solid var(--gold); outline-offset:1px; }
+  .skin select { background:#15120f; color:var(--txt); border:1px solid #4a4036; font:inherit; font-size:12px; }
+  #lobbyList i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:8px; vertical-align:middle; }
+  #team .dead { color:#7a1f1a; text-decoration:line-through; }
+  #lobby label { font-size:14px; }
+  #weapons { position:absolute; right:20px; bottom:58px; display:flex; flex-direction:column; align-items:flex-end; gap:3px; font-size:12px; letter-spacing:.06em; color:var(--dim); }
+  #weapons span.cur { color:var(--gold); }
+  #gunName { margin-right:6px; font-size:12px; opacity:.85; }
+  #breathHint { position:absolute; left:50%; bottom:64px; transform:translateX(-50%); z-index:2; font-size:13px; letter-spacing:.08em; color:#cfc6b4; text-align:center; text-shadow:0 1px 6px #000; }
+  #breathHint b { color:var(--gold); margin-right:6px; }
+  #breath { width:180px; height:4px; margin:8px auto 0; background:rgba(255,255,255,.15); border-radius:2px; overflow:hidden; }
+  #breath i { display:block; height:100%; width:100%; background:#9fc4e0; transition:background .2s; }
+  #breathHint.hold #breath i { background:#e0d39f; }
+  #breathHint.low #breath i { background:#c25a4d; }
 </style>
 </head>
 <body>
@@ -114,11 +214,12 @@
 <div class="layer" id="vignette"></div>
 <div class="layer" id="grain"></div>
 <div class="layer" id="redflash"></div>
-<div class="layer" id="hideview"></div>
+<div class="layer" id="hideview"><div id="breathHint"><b>Espace</b> retenir ton souffle<div id="breath"><i id="breathBar"></i></div></div></div>
 <div class="layer" id="fade"></div>
 
 <div class="layer" id="hud">
   <div id="floorLabel"></div>
+  <div id="guide" class="off"><b id="guideArrow">↑</b><span id="guideText"></span></div>
   <div id="cross"></div>
   <div id="prompt"><b>E</b><span id="promptText"></span></div>
   <div id="msg"></div>
@@ -128,54 +229,111 @@
   <div id="banner"></div>
   <div id="battery"><span>Lampe</span><div><i id="batteryBar"></i></div></div>
   <div id="aware">Elle t'a repéré<div><i id="awareBar"></i></div></div>
-  <div id="inv"><div class="slot" id="slotKey"><i>🗝</i><span>Clé</span></div><div class="slot has" id="slotBottle"><i>🍾</i><span id="bottleCount">2</span><span style="opacity:.6">[G]</span></div><div class="slot" id="slotFuse"><i>🔌</i><span id="fuseCount">0</span></div><div class="slot has" id="slotBat"><i>🔋</i><span id="batCount">1</span><span style="opacity:.6">[R]</span></div><div class="slot" id="slotMed"><i>🩹</i><span id="medCount">0</span></div><div class="slot" id="slotGun" style="display:none"><i>🔫</i><span id="ammoCount">0</span><span style="opacity:.6">[clic]</span></div></div>
+  <div id="inv"><div class="slot" id="slotKey"><i>🗝</i><span>Clé</span></div><div class="slot has" id="slotBottle"><i>🍾</i><span id="bottleCount">2</span><span style="opacity:.6">[G]</span></div><div class="slot" id="slotFuse"><i>🔌</i><span id="fuseCount">0</span></div><div class="slot has" id="slotBat"><i>🔋</i><span id="batCount">1</span><span style="opacity:.6">[R]</span></div><div class="slot" id="slotMed"><i>🩹</i><span id="medCount">0</span></div><div class="slot" id="slotGun" style="display:none"><i>🔫</i><span id="gunName"></span><span id="ammoCount">0</span><span style="opacity:.6">[clic]</span></div></div>
   <div id="stamina"><div id="staminaBar"></div></div>
+  <div id="weapons"></div>
   <div id="noise">Bruit<div class="bars" id="noiseBars"></div></div>
   <div id="debug"></div>
-  <div id="downed"><div>À TERRE</div><small>Un coéquipier peut te relever (il maintient E près de toi).</small><div id="reviveBar"><i id="reviveFill"></i></div></div>
+  <div id="impHud"></div>
+  <div id="note"><h3 id="noteTitle"></h3><div id="noteText"></div><small>E pour la reposer — le monde continue autour de toi…</small></div>
+  <div id="role"></div>
+  <div id="night"><small>Cette nuit</small><b id="nightName"></b><span id="nightTag"></span><ul id="nightObj"></ul></div>
+  <div id="downed"><div id="downedTitle">À TERRE</div><small id="downedText">Un coéquipier peut te relever (il maintient E près de toi).</small><div id="reviveBar"><i id="reviveFill"></i></div></div>
 </div>
 
-<div class="screen show" id="start">
-  <h1>La Gardienne</h1>
-  <p>Nuit à l'EPSI Nantes. Le courant est coupé, la porte du hall est verrouillée par une serrure électrique, et quelqu'un marche dans les étages… Elle entend tout. Rapporte les 3 fusibles à la baie de brassage, trouve la clé, et sortez. Seul ou à 2-4 en coop.</p>
-  <div class="keys">
-    <b>Z Q S D / WASD</b><span>se déplacer</span>
-    <b>Maj</b><span>courir (bruyant, endurance limitée)</span>
-    <b>Ctrl / C</b><span>s'accroupir (silencieux)</span>
-    <b>E</b><span>interagir / ramasser (maintenir pour relever un ami)</span>
-    <b>F</b><span>lampe torche</span>
-    <b>G</b><span>lancer une bouteille (diversion)</span>
-    <b>R</b><span>changer la pile de la lampe</span>
-    <b>Clic gauche</b><span>tirer (pistolet à trouver) — étourdit la Gardienne… et touche aussi tes amis</span>
-    <b>Tab</b><span>carnet de quêtes</span>
-    <b>Échap</b><span>pause</span>
+<div class="screen show menu" id="start">
+  <div class="menu-left">
+    <div class="title" id="menuTitle">
+      <span class="t1">La</span>
+      <span class="t2" data-text="Gardienne">Gardienne</span>
+      <i class="drip" style="left:12%"></i><i class="drip" style="left:37%;animation-delay:2.1s"></i><i class="drip" style="left:63%;animation-delay:4.3s"></i><i class="drip" style="left:86%;animation-delay:1.2s"></i>
+      <div class="sub" id="menuSub">EPSI Nantes · 23 h 47 · le courant est coupé</div>
+    </div>
+    <nav class="menu-items">
+      <button id="playBtn" class="mi">Jouer seul</button>
+      <button class="mi" data-panel="p-coop">Multijoueur</button>
+      <button class="mi" data-panel="p-look">Apparence</button>
+      <button class="mi" data-panel="p-opts">Options</button>
+      <button class="mi" data-panel="p-keys">Commandes</button>
+      <button class="mi" data-panel="p-story">L'histoire</button>
+    </nav>
+    <div class="menu-foot">Casque recommandé — le son est spatialisé.<br/>Elle entend tout.</div>
   </div>
-  <div class="opts">
-    <label>Difficulté <select id="optDiff"><option value="facile">Facile</option><option value="normal" selected>Normal</option><option value="cauchemar">Cauchemar</option></select></label>
-    <label>Qualité <select id="optQual"><option value="auto" selected>Auto</option><option value="low">Basse</option><option value="med">Moyenne</option><option value="high">Haute</option></select></label>
-    <label>Sensibilité <input id="optSens" type="range" min="0.3" max="2.5" step="0.05" value="1" /></label>
-    <label>Volume <input id="optVol" type="range" min="0" max="1" step="0.05" value="0.8" /></label>
-    <label><input id="optBob" type="checkbox" checked /> Balancement de la tête</label>
-    <label><input id="optCam" type="checkbox" checked /> Look caméra corporelle</label>
-  </div>
-  <button class="btn" id="playBtn">Jouer en solo</button>
-  <button class="btn small" id="skinBtn">Personnaliser mon élève</button>
-  <div class="coop">
-    <div style="letter-spacing:.2em;font-size:13px;text-transform:uppercase">Coop 2 – 4 joueurs</div>
-    <div class="row"><input id="netName" maxlength="16" placeholder="Ton prénom" /><input id="netUrl" placeholder="adresse du serveur (ex: 192.168.1.20:3000)" /></div>
-    <button class="btn small" id="netBtn">Rejoindre / créer un salon</button>
-    <div class="tiny" id="netErr" style="color:#d4382c;margin:0"></div>
-  </div>
-  <p class="tiny">Casque recommandé — le son est spatialisé. Clique pour capturer la souris.</p>
-</div>
 
-<div class="screen" id="skin"></div>
+  <div class="panel" id="p-coop">
+    <h3>Multijoueur <small>2 – 4 joueurs</small></h3>
+    <p>Un joueur lance le serveur (<code>npm run play</code> ou la VM), les autres ouvrent son adresse. Le premier arrivé lance la partie.</p>
+    <label class="field">Ton prénom<input id="netName" maxlength="16" placeholder="Élève" /></label>
+    <label class="field">Serveur<input id="netUrl" placeholder="192.168.1.20:3000" /></label>
+    <button class="btn" id="netBtn">Rejoindre / créer un salon</button>
+    <div class="tiny" id="netErr" style="color:#d4382c"></div>
+    <button class="back">← Retour</button>
+  </div>
+
+  <div class="panel wide" id="p-look">
+    <h3>Atelier <small>ton personnage — ce que les autres verront en coop</small></h3>
+    <div class="atelier">
+      <div class="aprev">
+        <canvas id="skinCanvas"></canvas>
+        <div class="ahint">glisser pour tourner · molette pour zoomer</div>
+        <div class="abtns"><button class="chip" id="skinRand">🎲 Au hasard</button><button class="chip" id="skinReset">Réinitialiser</button></div>
+      </div>
+      <div class="aopts"><div class="atabs" id="skinTabs"></div><div class="abody" id="skinBody"></div></div>
+    </div>
+    <button class="back">← Retour</button>
+  </div>
+
+  <div class="panel" id="p-opts">
+    <h3>Options</h3>
+    <div class="opts">
+      <label>Difficulté <select id="optDiff"><option value="facile">Facile</option><option value="normal" selected>Normal</option><option value="cauchemar">Cauchemar</option></select></label>
+      <label>Qualité <select id="optQual"><option value="auto" selected>Auto</option><option value="low">Basse</option><option value="med">Moyenne</option><option value="high">Haute</option></select></label>
+      <label>Sensibilité <input id="optSens" type="range" min="0.3" max="2.5" step="0.05" value="1" /></label>
+      <label>Volume <input id="optVol" type="range" min="0" max="1" step="0.05" value="0.8" /></label>
+      <label><input id="optBob" type="checkbox" checked /> Balancement de la tête</label>
+      <label>Elle, cette nuit <select id="optVariant"><option value="hasard" selected>Au hasard</option><option value="gardienne">La Gardienne</option><option value="coureuse">La Coureuse</option><option value="aveugle">L'Aveugle</option><option value="revenante">La Revenante</option></select></label>
+      <label><input id="optHud" type="checkbox" checked /> HUD discret (Tab : tout afficher)</label>
+      <label><input id="optScare" type="checkbox" checked /> Jumpscares</label>
+    </div>
+    <button class="back">← Retour</button>
+  </div>
+
+  <div class="panel" id="p-keys">
+    <h3>Commandes</h3>
+    <div class="keys">
+      <b>Z Q S D</b><span>se déplacer</span>
+      <b>Maj</b><span>courir — bruyant, endurance limitée</span>
+      <b>Ctrl / C</b><span>s'accroupir — silencieux</span>
+      <b>E</b><span>interagir, ramasser, lire (maintenir : relever un ami)</span>
+      <b>Espace</b><span>retenir ton souffle dans un casier</span>
+      <b>F</b><span>lampe — éteinte, elle te voit moins</span>
+      <b>G</b><span>lancer une bouteille (diversion)</span>
+      <b>R</b><span>changer la pile</span>
+      <b>Clic</b><span>tirer / lancer / poser</span>
+      <b>1-5 · molette</b><span>pistolet, fusil à pompe, M4, grenade, C4</span>
+      <b>Tab</b><span>tout le HUD et les quêtes</span>
+      <b>B · N</b><span>imposteur : appât, piéger un casier</span>
+      <b>Échap</b><span>pause</span>
+    </div>
+    <button class="back">← Retour</button>
+  </div>
+
+  <div class="panel" id="p-story">
+    <h3>L'histoire</h3>
+    <p class="story">Nuit à l'EPSI Nantes. Le courant a sauté à 22 h 14 et la porte du hall, à verrouillage électrique, ne s'ouvre plus.</p>
+    <p class="story">Quelqu'un fait sa ronde dans les étages. La surveillante qu'on n'a jamais retrouvée, disent les notes punaisées aux murs.</p>
+    <p class="story"><b>Elle entend tout.</b> Retrouve les fusibles, remets le courant à la baie de brassage, trouve la clé… et sors.</p>
+    <p class="story">Et chaque nuit, ce n'est pas tout à fait la même : la Gardienne, la Coureuse, l'Aveugle, la Revenante… Ce qu'il faut pour ouvrir la porte change aussi.</p>
+    <p class="story dim">Seul, ou à 2-4. Et peut-être qu'un de vous ne veut pas que les autres sortent.</p>
+    <button class="back">← Retour</button>
+  </div>
+</div>
 
 <div class="screen" id="lobby">
   <h2>Salon coop</h2>
   <p id="lobbyInfo">En attente des autres élèves…</p>
   <ul id="lobbyList"></ul>
-  <button class="btn small" id="lobbySkinBtn">Personnaliser mon élève</button>
+  <label id="impRow" style="display:none"><input type="checkbox" id="optImp" /> Mode imposteur — un joueur secret doit empêcher les autres de sortir (3 joueurs min.)</label>
   <button class="btn" id="launchBtn">Lancer la partie</button>
   <button class="btn small" id="leaveBtn">Quitter</button>
 </div>
@@ -184,19 +342,22 @@
   <h2>Pause</h2>
   <p id="pauseText">L'école attend.</p>
   <button class="btn" id="resumeBtn">Reprendre</button>
+  <button class="btn small toMenu">Menu principal</button>
 </div>
 
 <div class="screen" id="dead">
-  <h2>Elle t'a trouvé</h2>
+  <h2 id="deadTitle">Elle t'a trouvé</h2>
   <p id="deadText">Cache-toi hors de sa vue, joue avec le bruit, ferme les portes derrière toi.</p>
   <button class="btn" id="retryBtn">Recommencer</button>
+  <button class="btn small toMenu">Menu principal</button>
   <p class="tiny">ou appuie sur R</p>
 </div>
 
 <div class="screen" id="won">
-  <h2>Dehors.</h2>
-  <p>L'air froid de la nuit. Tu as échappé à La Gardienne. <span id="wonTime"></span></p>
+  <h2 id="wonTitle">Dehors.</h2>
+  <p><span id="wonText">L'air froid de la nuit. Tu as échappé à La Gardienne.</span> <span id="wonTime"></span></p>
   <button class="btn" id="againBtn">Rejouer</button>
+  <button class="btn small toMenu">Menu principal</button>
 </div>
 
 <script type="module" src="/src/main.js"></script>

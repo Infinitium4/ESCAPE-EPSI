@@ -1,7 +1,7 @@
 // Atelier de personnage (menu « Apparence ») : aperçu 3D qui tourne (glisser pour le faire pivoter) + options par onglets.
 import * as THREE from 'three';
 import { OPT, PALETTE, DEFAULT_SKIN, normSkin, randomSkin } from '../sim/skins.js';
-import { buildCharacter } from './character.js';
+import { buildCharacter, studentsReady } from './character.js';
 
 const hex = (c) => `#${c.toString(16).padStart(6, '0')}`;
 
@@ -45,6 +45,7 @@ export class SkinEditor {
     randBtn.onclick = () => this.set(randomSkin());
     resetBtn.onclick = () => this.set({ ...DEFAULT_SKIN });
     this.rebuild(); this.renderTabs(); this.renderBody();
+    studentsReady.then(() => this.rebuild()); // le modèle 3D réaliste remplace le personnage simple dès qu'il est chargé
     this.last = performance.now();
     const loop = (now) => { requestAnimationFrame(loop); this.frame(Math.min(0.05, (now - this.last) / 1000)); this.last = now; };
     requestAnimationFrame(loop);
@@ -111,7 +112,8 @@ export class SkinEditor {
     this.pivot.rotation.y = this.rot;
     // respiration et petits mouvements de tête
     const t = performance.now() / 1000;
-    if (this.char) { this.char.body.scale.y = 1 + Math.sin(t * 2) * 0.006; this.char.head.rotation.y = Math.sin(t * 0.6) * 0.15; }
+    if (this.char && this.char.rigged) this.char.update(dt, {});
+    else if (this.char) { this.char.body.scale.y = 1 + Math.sin(t * 2) * 0.006; this.char.head.rotation.y = Math.sin(t * 0.6) * 0.15; }
     const f = FOCUS[TABS[this.tab][1]], z = this.zoom || 1, k = Math.min(1, dt * 5);
     this.camY += (f.y - this.camY) * k; this.camD += (f.d * z - this.camD) * k; this.camTY += (f.ty - this.camTY) * k;
     this.cam.position.set(0, this.camY + 0.15, -this.camD); this.cam.lookAt(0, this.camTY, 0);
