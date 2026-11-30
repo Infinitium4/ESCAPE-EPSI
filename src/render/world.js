@@ -1,56 +1,11 @@
 // Construit la scène 3D à partir du Level (logique) et anime portes, armoires, clé, bouteilles.
 import * as THREE from 'three';
 import { makePistol } from './pistol.js';
-import { makeModel, modelsReady } from './gunModel.js';
-import { Fx } from './fx.js';
 import { CS, WALL_H } from '../sim/level.js';
-import { mulberry32 } from '../sim/config.js';
 const RISE = WALL_H;
 import { wallTexture, floorTexture, ceilingTexture, woodTexture, glassTexture, muralTexture, exitSignTexture, stairLabelTexture, plaqueTexture } from './textures.js';
 
 const DOOR_W = 1.9, DOOR_H = 2.6, DOOR_T = 0.11;
-// armes et munitions : posées à plat sur le sol, sans halo ni rotation (on les trouve à la lampe)
-const GROUND = new Set(['pistol', 'shotgun', 'rifle', 'grenade', 'c4', 'ammo', 'shells', 'rifleAmmo', 'note']);
-
-// --- décor qui raconte : notes punaisées, graffitis ---
-const GRAFFITI = ['ELLE ENTEND TOUT', 'NE COURS PAS', 'CACHE-TOI', 'ELLE EST LÀ', 'SORTEZ', 'PAS UN BRUIT', "ELLE N'EST JAMAIS PARTIE",
-  'IIII IIII IIII II', 'RETIENS TON SOUFFLE', 'ÉTEINS TA LAMPE', 'QUI EST L’AUTRE ?', 'ON VOUS REGARDE', '→ SORTIE ?', 'AIDEZ-NOUS'];
-/** Texte peint au mur : peinture rouge qui coule, marqueur noir ou craie. Le canevas s'adapte à la longueur. */
-function graffitiTexture(text, style) {
-  const c = document.createElement('canvas'), x = c.getContext('2d');
-  const font = style === 2 ? 'bold 64px "Comic Sans MS", cursive' : 'bold 72px Impact, "Arial Black", sans-serif';
-  x.font = font;
-  const w = Math.ceil(x.measureText(text).width) + 60;
-  c.width = Math.min(1024, w); c.height = 160;
-  x.font = font; x.textBaseline = 'middle'; x.textAlign = 'center';
-  const col = ['rgba(130,8,10,0.92)', 'rgba(15,14,14,0.9)', 'rgba(225,222,210,0.8)'][style];
-  x.save(); x.translate(c.width / 2, 70); x.rotate((Math.random() - 0.5) * 0.08); x.scale(Math.min(1, (c.width - 40) / (w - 40)), 1);
-  x.fillStyle = col; x.fillText(text, 0, 0);
-  x.restore();
-  if (style === 0) { // coulures
-    x.fillStyle = col;
-    for (let i = 0; i < 14; i++) { const px = 30 + Math.random() * (c.width - 60), len = 10 + Math.random() * 60; x.fillRect(px, 85 + Math.random() * 15, 2 + Math.random() * 3, len); }
-  }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  return { t, aspect: c.width / c.height };
-}
-let paperTex = null;
-function noteTexture() {
-  if (paperTex) return paperTex;
-  const c = document.createElement('canvas'); c.width = 96; c.height = 128;
-  const x = c.getContext('2d');
-  // papier jauni, taché, bords sombres : il doit se détacher d'un mur blanc sous la lampe
-  x.fillStyle = '#a8955f'; x.fillRect(0, 0, 96, 128);
-  x.fillStyle = '#bfa970'; x.fillRect(3, 3, 90, 122);
-  const g = x.createLinearGradient(0, 0, 96, 128); g.addColorStop(0, 'rgba(90,70,30,0.1)'); g.addColorStop(1, 'rgba(50,35,15,0.4)');
-  x.fillStyle = g; x.fillRect(0, 0, 96, 128);
-  x.fillStyle = 'rgba(90,60,20,0.35)'; x.beginPath(); x.arc(70, 95, 14, 0, Math.PI * 2); x.fill(); // tache
-  x.strokeStyle = 'rgba(15,15,35,0.95)'; x.lineWidth = 2;
-  for (let y = 24; y < 116; y += 9) { x.beginPath(); x.moveTo(10, y); const end = 50 + Math.random() * 36; for (let px = 10; px < end; px += 5) x.lineTo(px, y + (Math.random() - 0.5) * 3); x.stroke(); }
-  x.fillStyle = '#a01818'; x.beginPath(); x.arc(48, 8, 5, 0, Math.PI * 2); x.fill(); // punaise
-  paperTex = new THREE.CanvasTexture(c); paperTex.colorSpace = THREE.SRGBColorSpace;
-  return paperTex;
-}
 
 const std2 = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55, metalness: 0.4 });
 export class World {
@@ -62,12 +17,6 @@ export class World {
     this.keyView = null;
     this.bottleViews = new Map();
     this.shared = null;
-    this.fx = new Fx(); // à ajouter à la scène à part (survit aux changements d'étage)
-    // les modèles 3D des armes arrivent un peu après le lancement : on remplace alors les modèles de secours au sol
-    modelsReady.then(() => {
-      if (!this.itemViews) return;
-      for (const [id, o] of [...this.itemViews]) if (GROUND.has(o.it.kind)) { this.group.remove(o.v); this.itemViews.delete(id); this.addItemView(o.it); }
-    });
   }
 
   mats() {
@@ -75,8 +24,7 @@ export class World {
     const wood = woodTexture();
     const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o });
     this.shared = {
-      // relief : la texture sert aussi de carte de bosses (trous de la tôle, coulures, salissures accrochent la lampe)
-      wall: new THREE.MeshStandardMaterial({ map: wallTexture(), bumpMap: wallTexture(), bumpScale: 2.2, roughness: 0.9, metalness: 0 }),
+      wall: new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 0.95, metalness: 0 }),
       glassWall: new THREE.MeshBasicMaterial({ map: glassTexture(), color: 0x8d9bb8 }),
       wood: new THREE.MeshStandardMaterial({ map: wood, roughness: 0.8 }),
       darkWood: new THREE.MeshStandardMaterial({ color: 0x2e1f15, map: wood, roughness: 0.7 }),
@@ -98,104 +46,21 @@ export class World {
       sign: new THREE.MeshBasicMaterial({ map: exitSignTexture() }),
     };
     this.chairColors = [0xe0752c, 0x4faa4a, 0xd9d9d6, 0x3f6fb5].map((c) => std(c, { roughness: 0.7 }));
-    // poteaux peints (couleurs de l'école), ternis, peinture écaillée
-    const chips = wallTexture();
-    this.pillarColors = [0x2f7a80, 0xa8622e, 0x5f4b80, 0x75797e].map((c) => std(c, { roughness: 0.75, bumpMap: chips, bumpScale: 1.2 }));
+    this.pillarColors = [0x2a9aa4, 0xe0752c, 0x7a52b0, 0x8a8f95].map((c) => std(c, { roughness: 0.6 }));
     return this.shared;
-  }
-
-  /** Libère la géométrie, les matériaux et les textures de l'étage précédent (sauf les ressources partagées). */
-  disposeFloor() {
-    const keepMat = new Set([...Object.values(this.shared || {}), ...(this.tileMats || [])]);
-    const keepTex = new Set([this.haloTex]);
-    for (const m of keepMat) for (const k of ['map', 'emissiveMap']) if (m[k]) keepTex.add(m[k]);
-    const geos = new Set(), mats = new Set();
-    this.group.traverse((o) => {
-      if (o.geometry && !o.isSprite) geos.add(o.geometry); // la géométrie des sprites est partagée par three.js
-      if (o.material) for (const m of [].concat(o.material)) if (!keepMat.has(m)) mats.add(m);
-      if (o.isLight && o.shadow && o.shadow.map) o.shadow.map.dispose();
-    });
-    for (const g of geos) if (g !== this.bottleGeo) g.dispose();
-    for (const m of mats) {
-      for (const k of ['map', 'emissiveMap']) if (m[k] && !keepTex.has(m[k])) m[k].dispose();
-      m.dispose();
-    }
-    this.group.clear();
-  }
-
-  addItemView(it) {
-    const ground = GROUND.has(it.kind);
-    const v = ground ? this.makeGroundItem(it.kind, it.id) : this.makeItem(it.kind);
-    if (!ground) v.add(this.makeHalo(it.kind));
-    v.position.set(it.x, ground ? 0 : 0.9, it.z);
-    if (it.kind === 'note') { // feuille punaisée sur la face du mur, un peu de travers
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.35), new THREE.MeshStandardMaterial({ map: noteTexture(), roughness: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }));
-      m.position.set(it.nx * 0.065, 1.45 + (it.id % 3) * 0.06, it.nz * 0.065);
-      m.rotation.y = Math.atan2(it.nx, it.nz); m.rotation.z = ((it.id * 37) % 11 - 5) * 0.02;
-      v.add(m);
-    }
-    this.group.add(v); this.itemViews.set(it.id, { v, it, ground });
-  }
-
-  /** Graffitis : même tirage pour tout le monde (graine = étage), sur des faces de murs qui donnent sur un couloir ou une salle. */
-  addGraffiti(L, floor) {
-    const rng = mulberry32(9137 + floor * 101), faces = [];
-    for (let r = 0; r < L.h; r++) for (let c = 0; c < L.w; c++) {
-      if (L.at(c, r) !== '.' || !L.passable(c, r)) continue;
-      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (L.at(c + dc, r + dr) === '#' && L.at(c - dc, r - dr) === '.') faces.push({ c, r, dc, dr });
-    }
-    const used = [];
-    for (let i = 0; i < 6 && faces.length; i++) {
-      const f = faces.splice(Math.floor(rng() * faces.length), 1)[0];
-      const x = L.cx(f.c) + f.dc * (CS / 2 - 0.005), z = L.cz(f.r) + f.dr * (CS / 2 - 0.005);
-      if (used.some((u) => Math.hypot(u.x - x, u.z - z) < 8)) { i--; continue; }
-      used.push({ x, z });
-      const text = GRAFFITI[Math.floor(rng() * GRAFFITI.length)], style = Math.floor(rng() * 3);
-      const { t, aspect } = graffitiTexture(text, style);
-      const h = Math.min(0.45 + rng() * 0.3, 1.85 / aspect); // jamais plus large que le pan de mur
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(h * aspect, h), new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: style === 0 ? 0.5 : 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
-      m.position.set(x, 1.1 + rng() * 0.7, z);
-      m.rotation.y = Math.atan2(-f.dc, -f.dr);
-      this.group.add(m);
-    }
-  }
-
-  /** Arme ou munitions couchée sur le sol, orientée au hasard (déterministe), posée exactement au ras du sol. */
-  makeGroundItem(kind, id) {
-    const outer = new THREE.Group(), g = new THREE.Group(); outer.add(g);
-    if (kind === 'note') return outer; // posée au mur dans addItemView
-    if (kind === 'pistol') {
-      const m = makePistol(); m.scale.setScalar(1.3); m.rotation.x = Math.PI / 2; g.add(m); // couché sur le flanc
-    } else if (kind === 'shotgun' || kind === 'rifle' || kind === 'grenade' || kind === 'c4') {
-      const m = makeModel(kind);
-      if (m) {
-        m.scale.setScalar({ shotgun: 1, rifle: 1, grenade: 1.5, c4: 1.2 }[kind]);
-        if (kind !== 'c4') m.rotation.z = Math.PI / 2; // fusils sur le flanc, grenade roulée
-        g.add(m);
-      } else g.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.08), new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.6 })));
-    } else { const m = this.makeItem(kind); m.scale.multiplyScalar(0.75); g.add(m); } // boîtes de munitions
-    g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    g.rotation.y = id * 2.399 + 0.7;
-    outer.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(g);
-    g.position.y = -box.min.y + 0.004;
-    return outer;
   }
 
   build(game) {
     const L = game.level, M = this.mats();
     const meta = (game.building.plan.floors[game.floor]) || {};
-    this.disposeFloor();
+    this.group.clear();
     this.doorViews.clear(); this.wardrobeViews.clear(); this.bottleViews.clear();
-    this.nadeViews = new Map(); this.chargeViews = new Map();
-    this.fx.setFloor(L, game.floor);
     this.tubes = []; this.pool = []; this.signPos = []; this.poolT = 99;
 
     // --- sol & plafond : une dalle par case (trémie sous les volées qui descendent, ouverture au-dessus de celles qui montent) ---
     if (!this.tileMats) this.tileMats = [
-      // lino ciré : reflets de la lampe et des néons (rugosité variable via la texture)
-      new THREE.MeshStandardMaterial({ map: floorTexture(1, 1), roughnessMap: floorTexture(1, 1), roughness: 0.55, metalness: 0.05, bumpMap: floorTexture(1, 1), bumpScale: 0.8 }),
-      new THREE.MeshStandardMaterial({ map: ceilingTexture(1, 1), bumpMap: ceilingTexture(1, 1), bumpScale: 1.5, roughness: 1 }),
+      new THREE.MeshStandardMaterial({ map: floorTexture(1, 1), roughness: 0.55 }),
+      new THREE.MeshStandardMaterial({ map: ceilingTexture(1, 1), roughness: 1 }),
     ];
     const flightKind = new Map();
     for (const fl of L.flights) for (const e of fl.cells) flightKind.set(`${e.c},${e.r}`, fl.up);
@@ -245,8 +110,7 @@ export class World {
     for (const w of L.wardrobes) this.addLocker(w);
     for (const fl of L.flights) this.addFlight(game, L, fl);
     for (const lb of meta.labels || []) {
-      const tex = plaqueTexture(lb.text);
-      const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.3), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.16 }));
+      const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.3), new THREE.MeshStandardMaterial({ map: plaqueTexture(lb.text), roughness: 0.6, emissive: 0xffffff, emissiveMap: plaqueTexture(lb.text), emissiveIntensity: 0.16 }));
       pl.position.set(lb.x, 1.95, lb.z); pl.rotation.y = lb.rot; this.group.add(pl);
     }
 
@@ -268,8 +132,13 @@ export class World {
 
     // --- objets à ramasser (clé, fusibles, clés USB, piles, bouteilles, trousses) + baie de brassage ---
     this.itemViews = new Map();
-    for (const it of game.items) if (it.floor === game.floor) this.addItemView(it);
-    this.addGraffiti(L, game.floor);
+    for (const it of game.items) {
+      if (it.floor !== game.floor) continue;
+      const v = this.makeItem(it.kind);
+      v.add(this.makeHalo(it.kind));
+      v.position.set(it.x, 0.9, it.z);
+      this.group.add(v); this.itemViews.set(it.id, { v, it });
+    }
     this.itemLight = new THREE.PointLight(0xffd27a, 0, 5, 2); this.group.add(this.itemLight);
     this.panelView = null; this.leds = [];
     if (L.panel) this.addPanel(L.panel);
@@ -280,7 +149,7 @@ export class World {
     const tubeGeo = new THREE.BoxGeometry(1.3, 0.05, 0.14);
     for (const lp of L.lamps) {
       const v = rnd();
-      const mode = v < 0.12 ? 'on' : v < 0.3 ? 'flicker' : 'dead'; // école de nuit : la plupart des néons sont morts
+      const mode = v < 0.2 ? 'on' : v < 0.38 ? 'flicker' : 'dead';
       const mat = mode === 'dead' ? M.lampOff : M.lampOn.clone();
       const mesh = new THREE.Mesh(tubeGeo, mat);
       mesh.position.set(lp.x, WALL_H - 0.04, lp.z);
@@ -491,8 +360,8 @@ export class World {
       x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
       this.haloTex = new THREE.CanvasTexture(c);
     }
-    const col = { pistol: 0xffb04a, shotgun: 0xffb04a, rifle: 0xffb04a, key: 0xffd27a, fuse: 0xff9a3a, usb: 0x4aa8ff, battery: 0x4aff7a, medkit: 0xff5a5a, ammo: 0xffc84a, shells: 0xff6a3a, rifleAmmo: 0xffc84a, grenade: 0xff4a2a, c4: 0xff4a2a, bottle: 0xaad4ff }[kind] || 0xffffff;
-    const big = ['pistol', 'shotgun', 'rifle', 'key', 'fuse', 'usb', 'grenade', 'c4'].includes(kind);
+    const col = { pistol: 0xffb04a, key: 0xffd27a, fuse: 0xff9a3a, usb: 0x4aa8ff, battery: 0x4aff7a, medkit: 0xff5a5a, ammo: 0xffc84a, bottle: 0xaad4ff }[kind] || 0xffffff;
+    const big = kind === 'pistol' || kind === 'key' || kind === 'fuse' || kind === 'usb';
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.haloTex, color: col, transparent: true, opacity: big ? 0.9 : 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
     sp.scale.setScalar(big ? 1.5 : 0.8);
     return sp;
@@ -519,21 +388,7 @@ export class World {
       const n = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.03, 0.08, 8), this.shared.glass); n.position.y = 0.15; g.add(n);
       g.scale.setScalar(1.4);
     } else if (kind === 'pistol') {
-      const m = makePistol(); m.scale.setScalar(2.4); m.rotation.z = 0.35; g.add(m);
-    } else if (kind === 'shotgun' || kind === 'rifle' || kind === 'grenade' || kind === 'c4') {
-      const m = makeModel(kind);
-      if (m) {
-        const sc = { shotgun: 0.85, rifle: 0.9, grenade: 2.2, c4: 1.6 }[kind];
-        m.scale.setScalar(sc);
-        if (kind === 'shotgun' || kind === 'rifle') { m.rotation.set(0, Math.PI / 2, 0.25); m.position.y = -0.1; }
-        g.add(m);
-      } else g.add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.08, 0.08), mat(0x333333)));
-    } else if (kind === 'shells' || kind === 'rifleAmmo') { // boîte de cartouches rouge / chargeurs
-      const red = kind === 'shells';
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.1), mat(red ? 0x8a2418 : 0x2e3a24, red ? 0x3a0a04 : 0x10180a)); g.add(b);
-      if (red) for (let i = 0; i < 4; i++) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.06, 8), mat(0xb02a1a)); c.position.set(-0.05 + i * 0.033, 0.07, 0); g.add(c); }
-      else for (let i = 0; i < 2; i++) { const m2 = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.07), mat(0x1c1c1c)); m2.position.set(-0.03 + i * 0.06, 0.08, 0); m2.rotation.z = 0.15; g.add(m2); }
-      g.scale.setScalar(1.6);
+      const m = makePistol(); m.scale.setScalar(3.2); m.rotation.z = 0.35; g.add(m);
     } else if (kind === 'ammo') {
       const b = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.1), mat(0xb08a2e, 0x4a3708)); g.add(b);
       const t = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.015, 0.11), mat(0x333333)); t.position.y = 0.045; g.add(t);
@@ -564,7 +419,8 @@ export class World {
     for (const d of game.level.doors.values()) {
       const v = this.doorViews.get(d.id); if (!v) continue;
       const target = d.open ? v.swing : 0;
-      v.angle += (target - v.angle) * Math.min(1, dt * 5);
+      v.vel = (v.vel || 0) + (target - v.angle) * 70 * dt; v.vel *= Math.exp(-7 * dt); // ressort amorti : la porte rebondit
+      v.angle += v.vel * dt;
       v.hinge.rotation.y = v.angle;
     }
     // armoires
@@ -580,13 +436,9 @@ export class World {
     {
       const p = game.me.pos;
       let best = null, bd = 7;
-      // objets lâchés par un coéquipier à terre : ils peuvent apparaître sur cet étage en cours de partie
-      for (const it of game.items) if (it.moved && !it.taken && it.floor === game.floor && !this.itemViews.has(it.id)) this.addItemView(it);
-      for (const { v, it, ground } of this.itemViews.values()) {
-        v.visible = !it.taken && it.floor === game.floor;
+      for (const { v, it } of this.itemViews.values()) {
+        v.visible = !it.taken;
         if (!v.visible) continue;
-        v.position.x = it.x; v.position.z = it.z;
-        if (ground) continue; // au sol : immobile, pas de lueur
         v.rotation.y = time * 1.5 + it.id;
         v.position.y = 0.95 + Math.sin(time * 2 + it.id) * 0.05;
         const d = Math.hypot(it.x - p.x, it.z - p.z);
@@ -617,11 +469,12 @@ export class World {
         const w = Math.sin(time * 1.3 + t.ph);
         f = w > 0.55 ? (Math.random() < 0.5 ? 0.05 : 1) : w > 0.3 ? t.dim : 1;
       } else f = 1 + Math.sin(time * 40 + t.ph) * 0.03;
-      t.f = f * (t.mode === 'on' ? 0.8 : 1);
+      if (game.power) { this.powerT = Math.min(1, (this.powerT || 0) + dt * 0.02); f = t.mode === 'flicker' ? 0.6 + 0.4 * Math.max(f, this.powerT) : f; }
+      t.f = f * (t.mode === 'on' ? 0.8 : 1) * (game.power ? 1.4 : 1);
       t.mat.emissiveIntensity = 2.2 * t.f;
     }
     for (const o of this.pool) {
-      const target = o.tube ? 8 * (o.tube.f ?? 1) : 0;
+      const target = o.tube ? 15 * (o.tube.f ?? 1) : 0;
       o.cur += (target - o.cur) * Math.min(1, dt * 12);
       o.l.intensity = o.cur;
     }
@@ -631,8 +484,7 @@ export class World {
       if (b.floor !== game.me.floor) return;
       let m = this.bottleViews.get(b);
       if (!m) {
-        this.bottleGeo = this.bottleGeo || new THREE.CylinderGeometry(0.04, 0.05, 0.22, 8);
-        const bm = new THREE.Mesh(this.bottleGeo, this.shared.glass);
+        const bm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.22, 8), this.shared.glass);
         this.group.add(bm); this.bottleViews.set(b, bm); m = bm;
       }
       live.add(b);
@@ -641,46 +493,5 @@ export class World {
       m.rotation.x = time * 12; m.rotation.z = time * 7;
     });
     for (const [b, m] of this.bottleViews) if (!live.has(b)) { this.group.remove(m); this.bottleViews.delete(b); }
-
-    // grenades : vol en cloche puis au sol (rebond), mèche qui grésille
-    const liveN = new Set();
-    for (const n of game.grenades) {
-      if (n.floor !== game.me.floor) continue;
-      let v = this.nadeViews.get(n.id);
-      if (!v) {
-        v = makeModel('grenade') || new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), new THREE.MeshStandardMaterial({ color: 0x3a4a2a }));
-        this.group.add(v); this.nadeViews.set(n.id, v);
-      }
-      liveN.add(n.id);
-      const t = Math.min(1, n.t / n.dur), hop = n.t > n.dur ? Math.max(0, Math.sin(Math.min(1, (n.t - n.dur) / 0.25) * Math.PI) * 0.12) : 0;
-      v.position.set(n.sx + (n.tx - n.sx) * t, 1.3 * (1 - t) + 4 * t * (1 - t) * 1.0 + 0.03 + hop, n.sz + (n.tz - n.sz) * t);
-      if (n.t < n.dur) { v.rotation.x = time * 14; v.rotation.z = time * 9; } else v.rotation.set(Math.PI / 2, 0, n.id);
-    }
-    for (const [id, v] of this.nadeViews) if (!liveN.has(id)) { this.group.remove(v); this.nadeViews.delete(id); }
-
-    // charges de C4 posées : posées au sol, une LED rouge qui clignote
-    const liveC = new Set();
-    for (const c of game.charges) {
-      if (c.floor !== game.me.floor) continue;
-      let v = this.chargeViews.get(c.id);
-      if (!v) {
-        v = new THREE.Group();
-        const m = makeModel('c4') || new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.05, 0.2), new THREE.MeshStandardMaterial({ color: 0xb8a77a }));
-        v.add(m);
-        const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff2020 }));
-        led.position.set(0, 0.06, 0); v.add(led); v.userData.led = led;
-        const glow = new THREE.PointLight(0xff2020, 0, 1.6, 2); glow.position.set(0, 0.12, 0); v.add(glow); v.userData.glow = glow;
-        v.rotation.y = c.id * 1.3;
-        this.group.add(v); this.chargeViews.set(c.id, v);
-      }
-      liveC.add(c.id);
-      v.position.set(c.x, 0.01, c.z);
-      const on = Math.sin(time * 6 + c.id) > 0.6;
-      v.userData.led.visible = on; v.userData.glow.intensity = on ? 0.6 : 0;
-    }
-    for (const [id, v] of this.chargeViews) if (!liveC.has(id)) { this.group.remove(v); this.chargeViews.delete(id); }
   }
-
-  /** Effet visuel d'une explosion sur l'étage affiché. */
-  explode(x, z, r) { this.fx.explode(x, z, r); }
 }

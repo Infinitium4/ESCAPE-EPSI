@@ -46,56 +46,19 @@ export const CFG = {
     checkHideChance: 0.35,
     turnRate: 6,
     wardrobeOpenTime: 1.0,
-    doorPause: 0.7, // temps qu'elle perd à ouvrir une porte fermée (fermer derrière soi sert à quelque chose)
-    lightRange: 22, // elle repère le faisceau de ta lampe braqué sur elle jusqu'à cette distance
-    lightCone: 0.42, // demi-angle (rad) du faisceau
-    lightNotice: 2.2, // secondes de faisceau pour passer "méfiante"
-    lightCap: 0.85, // le faisceau seul ne déclenche jamais la poursuite
-    // points de vie : trop de balles d'un coup -> elle hurle, s'enfuit loin des joueurs et se régénère avant de revenir
-    hp: 100,
-    fleeSpeed: 4.2,
-    regen: 9, // PV/s une fois à l'abri
-    passiveRegen: 2.5, // PV/s le reste du temps, 6 s après la dernière blessure
-    passiveDelay: 6,
-    bleedBelow: 0.6, // sous 60 % de PV elle laisse une traînée de sang
   },
-  // Retenir son souffle dans un casier (Espace)
-  breath: { max: 6, regen: 0.6, gaspNoise: 6, gaspLock: 2.5, breatheNoise: 2.4, breatheEvery: 1.3, breatheNear: 5 },
-  // Montée en tension : chaque étape franchie (courant, clé, porte) la rend plus dangereuse
-  rage: { chase: 0.04, hearing: 0.08, vision: 0.04, finaleDelay: 6 },
   bottle: { range: 10, speed: 14 },
-  flashlight: { drain: 1 / 170, low: 0.2, batteryGain: 0.65, range: 20 }, // une pile dure ~2 min 50 de lampe allumée ; portée max 20 m (moins quand la pile faiblit)
+  flashlight: { drain: 1 / 200, low: 0.2, batteryGain: 0.65 }, // la batterie dure ~200 s de lampe allumée
   items: { maxBottles: 5, maxBatteries: 3, maxMedkits: 2 },
   revive: { time: 3, reach: 2.2, hp: 1 },
-  // mode imposteur (coop 3+) : un joueur tiré au sort empêche les autres de sortir. La Gardienne l'ignore.
-  impostor: {
-    minPlayers: 3,
-    lureCooldown: 40, lureRange: 16, // appât : un bruit qu'elle seule entend, là où il vise
-    trapCooldown: 45, maxTraps: 2, trapNoise: 40, trapLock: 5, // casier piégé : claque, bloque la porte, l'attire
-    // témoin : un survivant debout qui le regarde (cône ±50°, ligne de vue). Dans le noir, il faut être tout près.
-    witnessRange: 11, witnessDark: 4, witnessCone: 0.87,
-  },
   gun: { range: 30, noise: 38, stun: 3.5, immune: 9, cooldown: 0.45, ammoMax: 24, pack: 6, radius: 0.5 },
-  // true : tout l'arsenal est posé autour du point de départ (pratique pour tester) ; false : caché dans les étages 1 à 3
-  startArsenal: false,
-  // Arsenal. L'ennemie ne meurt jamais : les armes l'étourdissent (puis immunité courte), et chaque tir s'entend de loin.
-  //  ammo = clé d'inventaire ; max/pack = munitions portées / par boîte ; stun = secondes d'étourdissement
-  weapons: {
-    pistol: { slot: 1, name: 'Pistolet', ammo: 'ammo', max: 24, pack: 6, cooldown: 0.45, range: 30, radius: 0.5, stun: 3.5, noise: 38, dmg: 14 },
-    shotgun: { slot: 2, name: 'Fusil à pompe', ammo: 'shells', max: 12, pack: 4, cooldown: 1.0, range: 13, pellets: 8, spread: 0.11, radius: 0.45, stun: 5.5, fullHits: 3, noise: 46, dmg: 6 }, // dmg par plomb
-    rifle: { slot: 3, name: 'M4', ammo: 'rifle', max: 90, pack: 30, cooldown: 0.095, range: 35, radius: 0.4, spread: 0.022, stun: 3, stagger: 0.2, staggerDecay: 0.5, noise: 40, auto: true, dmg: 6 },
-    grenade: { slot: 4, name: 'Grenade', ammo: 'grenades', max: 3, pack: 1, cooldown: 1.1, throwRange: 13, speed: 11, fuse: 2.3, blast: 5.5, stun: 7, lethal: 2.6, noise: 60, dmg: 55 },
-    c4: { slot: 5, name: 'C4', ammo: 'c4', max: 2, pack: 1, cooldown: 0.6, blast: 6.5, stun: 8, lethal: 3, noise: 70, dmg: 75 },
-  },
-  quest: { fuses: 2, powerNoise: 40 },
-  // directeur d'événements : quelque chose se passe dans l'école à intervalles irréguliers
-  events: { first: 45, min: 55, max: 95, alarm: 22, alarmHearing: 0.35 },
+  quest: { fuses: 3, powerNoise: 40 },
 };
 
 // Presets de difficulté : multiplicateurs appliqués à l'ennemie.
 export const DIFFICULTY = {
-  facile: { vision: 0.75, hearing: 0.75, chase: 0.85, lose: 0.7 },
-  normal: { vision: 0.9, hearing: 0.9, chase: 0.93, lose: 0.85 },
+  facile: { vision: 0.8, hearing: 0.8, chase: 0.9, lose: 0.8 },
+  normal: { vision: 1, hearing: 1, chase: 1, lose: 1 },
   cauchemar: { vision: 1.2, hearing: 1.25, chase: 1.05, lose: 1.3 },
 };
 

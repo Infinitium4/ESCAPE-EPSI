@@ -1,7 +1,2 @@
 node_modules
 dist
-*.zip
-_archive/
-.DS_Store
-*.log
-.env

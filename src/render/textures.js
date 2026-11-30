@@ -30,7 +30,7 @@ function rng32(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6d2
 /** Mur de couloir d'école : peinture blanche + soubassement gris perforé. */
 export function wallTexture() {
   return memo('wall', () => tex(256, 384, (g, w, h) => {
-    g.fillStyle = '#aeb0ab'; g.fillRect(0, 0, w, h); // peinture blanc cassé, jaunie
+    g.fillStyle = '#c9cccd'; g.fillRect(0, 0, w, h);
     const wy = h * 0.60;
     g.fillStyle = '#7d8286'; g.fillRect(0, wy, w, h - wy);
     // tôle perforée : grille de petits trous
@@ -192,4 +192,3 @@ export function woodTexture() {
 export function noiseTexture() {
   return tex(64, 64, (g, w, h) => { g.fillStyle = '#888'; g.fillRect(0, 0, w, h); speckle(g, w, h, 600, 0.4); });
 }
-

@@ -9,15 +9,13 @@ export class Net {
     this.ws = null; this.id = -1; this.host = false; this.game = null; this.repT = 0;
   }
 
-  connect(url, name, skin) {
+  connect(url, name, skin = '') {
     return new Promise((resolve, reject) => {
       let ws;
       try { ws = new WebSocket(url); } catch (e) { reject(e); return; }
       this.ws = ws;
       const to = setTimeout(() => { reject(new Error('Serveur injoignable')); try { ws.close(); } catch (e) { /* rien */ } }, 6000);
-      ws.onopen = () => { clearTimeout(to); // code d'accès éventuel du serveur : transmis dans le lien partagé (…/?code=XXX)
-        const code = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('code') || undefined : undefined;
-        ws.send(JSON.stringify({ t: 'hello', name, skin, code })); };
+      ws.onopen = () => { clearTimeout(to); ws.send(JSON.stringify({ t: 'hello', name, skin })); };
       ws.onerror = () => { clearTimeout(to); reject(new Error('Connexion impossible')); };
       ws.onclose = () => { this.h.onClose?.(); };
       ws.onmessage = (ev) => {
@@ -26,16 +24,11 @@ export class Net {
         else if (m.t === 'lobby') this.h.onLobby?.(m);
         else if (m.t === 'error') this.h.onError?.(m.msg);
         else if (m.t === 'start') {
-          const g = new Game({ rng: mulberry32(m.seed), difficulty: m.diff, players: m.n, names: m.names, mode: 'client', scatter: !!m.sc, skins: m.skins || [] });
+          const g = new Game({ rng: mulberry32(m.seed), difficulty: m.diff, players: m.n, names: m.names, mode: 'client' });
           g.me = g.players[m.you];
-          // mode imposteur : on ne connaît que notre propre rôle
-          g.impostorMode = !!m.imp; g.me.impostor = m.role === 'impostor';
+          (m.skins || []).forEach((sk, i) => { if (g.players[i]) g.players[i].skin = sk; });
           this.game = g; this.you = m.you;
           this.h.onStart?.(g, m);
-        } else if (m.t === 'ab' && this.game) { // réponse à une capacité d'imposteur : recharge locale
-          const k = { lure: 'lureT', trap: 'trapT' }[m.a];
-          if (m.ok && k) this.game.me[k] = this.game.t + m.cd;
-          else if (!m.ok) this.h.onAbilityFail?.(m.a);
         } else if (m.t === 'snap' && this.game) {
           applySnapshot(this.game, m.s);
           this.pushEvents(m.ev);
@@ -50,17 +43,13 @@ export class Net {
       // nos propres pas / changements d'étage sont déjà simulés localement
       if (e.pid === me && (e.type === 'playerStep' || e.type === 'floor' || e.type === 'sound')) continue;
       if (e.type === 'msg') { if (e.pid === me) g.me.message = { text: e.text, t: g.t }; continue; }
-      // bouteille lancée (par nous ou un ami) : on l'anime localement, la casse arrive du serveur
-      if (e.type === 'throw') g.bottles.push({ sx: e.sx, sz: e.sz, tx: e.tx, tz: e.tz, t: 0, dur: e.dur, floor: e.floor });
-      // grenades : animées localement ; l'explosion (et la disparition) arrive du serveur
-      if (e.type === 'grenadeThrow') g.grenades.push({ id: e.id, sx: e.sx, sz: e.sz, tx: e.tx, tz: e.tz, t: 0, dur: e.dur, fuse: e.fuse, floor: e.floor });
-      if (e.type === 'explosion' && e.id) g.grenades = g.grenades.filter((n) => n.id !== e.id);
       g.events.push(e);
     }
   }
 
-  start(diff, imp) { this.send({ t: 'start', diff, imp: imp ? 1 : 0 }); }
-  act(a, extra) { this.send({ t: 'act', a, ...extra }); }
+  setSkin(skin) { this.send({ t: 'skin', skin }); }
+  start(diff) { this.send({ t: 'start', diff }); }
+  act(a) { this.send({ t: 'act', a }); }
   send(o) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }
 
   /** À appeler à chaque image : envoie notre position environ 30 fois par seconde. */
@@ -70,7 +59,7 @@ export class Net {
     if (this.repT < 1 / 30) return;
     this.repT = 0;
     const p = g.me;
-    this.send({ t: 'rep', x: p.pos.x, z: p.pos.z, yaw: p.yaw, floor: p.floor, fk: p.lastFk, crouch: p.crouching ? 1 : 0, sprint: p.sprinting ? 1 : 0, flashlight: p.flashlight ? 1 : 0, stairY: p.stairY, use: p.holdE ? 1 : 0, breath: p.wantBreath ? 1 : 0 });
+    this.send({ t: 'rep', x: p.pos.x, z: p.pos.z, yaw: p.yaw, floor: p.floor, fk: p.lastFk, crouch: p.crouching ? 1 : 0, sprint: p.sprinting ? 1 : 0, flashlight: p.flashlight ? 1 : 0, stairY: p.stairY, use: p.holdE ? 1 : 0 });
   }
   close() { try { this.ws?.close(); } catch (e) { /* rien */ } }
 }

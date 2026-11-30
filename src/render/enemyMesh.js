@@ -1,201 +1,113 @@
-// "La Gardienne" : silhouette originale. Grande (2 m), décharnée, voûtée, longs cheveux noirs qui cachent le visage,
-// bras démesurés aux doigts trop longs, robe sombre déchirée. Animation volontairement "fausse" : à-coups de tête,
-// démarche qui tangue, bras qui pendent avec retard ; en poursuite elle tend les bras vers toi.
+// "La Gardienne" : silhouette originale, longue robe sombre, visage pâle, yeux qui rougissent en poursuite.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { S } from '../sim/enemy.js';
-
-function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-
-/** Tissu sale : bruit, taches, fils (texture canvas). */
-function clothTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const g = c.getContext('2d'), R = rng(5);
-  g.fillStyle = '#2a2628'; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2600; i++) { const v = R() * 40 | 0; g.fillStyle = `rgba(${v},${v},${v},${0.15 + R() * 0.2})`; g.fillRect(R() * 256, R() * 256, 1 + R() * 2, 3 + R() * 9); }
-  for (let i = 0; i < 18; i++) { // taches
-    const x = R() * 256, y = R() * 256, r = 10 + R() * 40, rg = g.createRadialGradient(x, y, 0, x, y, r);
-    rg.addColorStop(0, `rgba(${30 + R() * 30 | 0},${18 + R() * 10 | 0},${14},0.5)`); rg.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = rg; g.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 2); t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-/** Robe : révolution haute résolution, plis ondulés, ourlet déchiqueté. */
-function dressGeometry() {
-  const R = rng(17);
-  const prof = [[0.05, 1.5], [0.17, 1.47], [0.21, 1.36], [0.19, 1.2], [0.17, 1.05], [0.2, 0.85], [0.27, 0.55], [0.34, 0.28], [0.4, 0.08], [0.42, 0.0]];
-  const pts = [];
-  for (let i = 0; i < prof.length - 1; i++) for (let k = 0; k < 4; k++) {
-    const t = k / 4, [r0, y0] = prof[i], [r1, y1] = prof[i + 1];
-    pts.push(new THREE.Vector2(r0 + (r1 - r0) * t, y0 + (y1 - y0) * t));
-  }
-  pts.push(new THREE.Vector2(...prof[prof.length - 1]));
-  const geo = new THREE.LatheGeometry(pts, 56);
-  const p = geo.attributes.position, v = new THREE.Vector3();
-  const tears = Array.from({ length: 56 }, () => R());
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    const a = Math.atan2(v.z, v.x), low = 1 - Math.min(1, v.y / 1.0);
-    // plis verticaux qui s'élargissent vers le bas
-    const fold = Math.sin(a * 9 + v.y * 2) * 0.018 + Math.sin(a * 23 + 1.3) * 0.008;
-    const s = 1 + fold * (0.3 + low * 1.8) / Math.max(0.1, Math.hypot(v.x, v.z));
-    v.x *= s; v.z *= s;
-    // ourlet déchiré : les lambeaux du bas remontent de façon irrégulière
-    if (v.y < 0.12) {
-      const seg = Math.floor(((a + Math.PI) / (Math.PI * 2)) * 56) % 56;
-      v.y += tears[seg] * 0.22 * (1 - v.y / 0.12);
-    }
-    p.setXYZ(i, v.x, v.y, v.z);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/** Cheveux : ~140 mèches fines et longues fusionnées en une seule géométrie (devant le visage aussi). */
-function hairGeometry() {
-  const R = rng(31), parts = [];
-  for (let i = 0; i < 140; i++) {
-    const a = R() * Math.PI * 2;
-    const front = Math.cos(a - Math.PI / 2) ; // -z local = face ; a = -PI/2 -> devant
-    const len = 0.45 + R() * 0.45 + (front < -0.3 ? 0 : 0.15);
-    const w = 0.012 + R() * 0.02;
-    const g = new THREE.PlaneGeometry(w, len, 1, 6);
-    // mèche qui tombe en s'écartant un peu du crâne, légère courbe
-    const pos = g.attributes.position;
-    for (let k = 0; k < pos.count; k++) {
-      const y = pos.getY(k), t = (len / 2 - y) / len; // 0 en haut, 1 en bas
-      pos.setZ(k, Math.sin(t * Math.PI * 0.8) * 0.03 + t * t * 0.05);
-      pos.setX(k, pos.getX(k) + Math.sin(t * 5 + i) * 0.01);
-    }
-    g.translate(0, -len / 2, 0);
-    const m = new THREE.Matrix4().makeRotationY(-a + Math.PI / 2);
-    const r = 0.13 + R() * 0.02;
-    m.premultiply(new THREE.Matrix4().makeTranslation(Math.cos(a) * r * 0.9, 0.08 + R() * 0.05, Math.sin(a) * r));
-    g.applyMatrix4(m);
-    parts.push(g);
-  }
-  const merged = mergeGeometries(parts);
-  parts.forEach((g) => g.dispose());
-  return merged;
-}
+import { models, modelsReady, shadows } from './models.js';
 
 export class EnemyMesh {
   constructor() {
     this.group = new THREE.Group();
-    const skin = new THREE.MeshStandardMaterial({ color: 0x55534d, roughness: 0.88, emissive: 0x050605 });
-    const cloth = new THREE.MeshStandardMaterial({ map: clothTexture(), color: 0x6a6268, roughness: 1, side: THREE.DoubleSide });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x030303, roughness: 0.97, metalness: 0, side: THREE.DoubleSide });
-    this.eyeMat = new THREE.MeshBasicMaterial({ color: 0x2a0806 });
-    const cast = (m) => { m.castShadow = true; return m; };
+    const cloth = new THREE.MeshStandardMaterial({ color: 0x38334a, roughness: 0.9, emissive: 0x0a0810 });
+    const skin = new THREE.MeshStandardMaterial({ color: 0xcfc3b2, roughness: 0.7 });
+    const hair = new THREE.MeshStandardMaterial({ color: 0x2b2a2e, roughness: 1 });
+    this.eyeMat = new THREE.MeshBasicMaterial({ color: 0x551008 });
 
-    // corps entier légèrement penché en avant (voûté)
-    this.body = new THREE.Group(); this.group.add(this.body);
-    this.body.scale.setScalar(1.18); // ~2,05 m
+    // robe : profil de révolution
+    const pts = [[0.02, 1.55], [0.2, 1.5], [0.3, 1.2], [0.36, 0.7], [0.5, 0.15], [0.52, 0.0]].map(([r, y]) => new THREE.Vector2(r, y));
+    const dress = new THREE.Mesh(new THREE.LatheGeometry(pts, 16), cloth);
+    dress.castShadow = true; this.group.add(dress);
 
-    this.dress = cast(new THREE.Mesh(dressGeometry(), cloth));
-    this.body.add(this.dress);
-
-    // buste : épaules osseuses, clavicules saillantes
-    this.torso = new THREE.Group(); this.torso.position.y = 1.32; this.body.add(this.torso);
-    for (const s of [-1, 1]) {
-      const sh = cast(new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 10), skin)); sh.position.set(s * 0.2, 0.17, 0); sh.scale.set(1, 0.8, 0.9);
-      const clav = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.16, 4, 8), skin)); clav.rotation.z = Math.PI / 2 + s * 0.25; clav.position.set(s * 0.1, 0.19, -0.06);
-      this.torso.add(sh, clav);
-    }
-    // cou trop long
-    this.neck = new THREE.Group(); this.neck.position.set(0, 0.2, 0.01); this.torso.add(this.neck);
-    const neckM = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 0.2, 4, 10), skin)); neckM.position.y = 0.11; this.neck.add(neckM);
-    // tête : crâne allongé, mâchoire, cheveux par-dessus
-    this.head = new THREE.Group(); this.head.position.y = 0.26; this.neck.add(this.head);
-    const skull = cast(new THREE.Mesh(new THREE.SphereGeometry(0.115, 20, 16), skin)); skull.scale.set(0.88, 1.22, 1.0); skull.position.y = 0.06;
-    const jaw = cast(new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 10), skin)); jaw.scale.set(0.9, 0.75, 0.95); jaw.position.set(0, -0.04, -0.03);
-    const scalp = new THREE.Mesh(new THREE.SphereGeometry(0.128, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.6), hairMat); scalp.scale.set(0.92, 1.2, 1.04); scalp.position.y = 0.065;
-    this.hair = cast(new THREE.Mesh(hairGeometry(), hairMat)); this.hair.position.y = 0.06;
-    this.head.add(skull, jaw, scalp, this.hair);
+    this.head = new THREE.Group();
+    this.head.position.y = 1.68;
+    const face = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), skin);
+    face.scale.set(0.9, 1.15, 0.95); face.castShadow = true;
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.175, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), hair);
+    hairCap.scale.set(0.95, 1.2, 1.0); hairCap.position.y = 0.02;
+    const back = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.5, 10), hair);
+    back.position.set(0, -0.2, 0.1); back.rotation.x = -0.1;
+    this.head.add(face, hairCap, back);
     this.eyes = [];
-    for (const s of [-1, 1]) { // deux points sombres, qui rougissent en poursuite, entrevus entre les mèches
-      const e = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), this.eyeMat); e.position.set(s * 0.038, 0.06, -0.105); this.head.add(e); this.eyes.push(e);
-    }
-
-    // bras démesurés : épaule -> coude -> poignet -> doigts
-    this.arms = [];
-    const upper = new THREE.CapsuleGeometry(0.03, 0.36, 4, 8), fore = new THREE.CapsuleGeometry(0.024, 0.38, 4, 8);
-    const finger = new THREE.CapsuleGeometry(0.006, 0.09, 2, 5);
     for (const s of [-1, 1]) {
-      const sh = new THREE.Group(); sh.position.set(s * 0.21, 0.15, 0); this.torso.add(sh);
-      const u = cast(new THREE.Mesh(upper, skin)); u.position.y = -0.2; sh.add(u);
-      const el = new THREE.Group(); el.position.y = -0.4; sh.add(el);
-      const f = cast(new THREE.Mesh(fore, skin)); f.position.y = -0.21; el.add(f);
-      const wr = new THREE.Group(); wr.position.y = -0.43; el.add(wr);
-      const palm = cast(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.018), skin)); palm.position.y = -0.03; wr.add(palm);
-      const fingers = [];
-      for (let k = 0; k < 5; k++) {
-        const base = new THREE.Group(); base.position.set((k - 2) * 0.012, -0.07, k === 0 ? -0.012 : 0); if (k === 0) base.rotation.z = s * 0.5;
-        const a = cast(new THREE.Mesh(finger, skin)); a.position.y = -0.05; base.add(a);
-        const j = new THREE.Group(); j.position.y = -0.1; base.add(j);
-        const b = cast(new THREE.Mesh(finger, skin)); b.position.y = -0.045; b.scale.y = 0.8; j.add(b);
-        wr.add(base); fingers.push({ base, j });
-      }
-      this.arms.push({ s, sh, el, wr, fingers, swing: 0 });
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), this.eyeMat);
+      e.position.set(s * 0.055, 0.02, -0.14); this.head.add(e); this.eyes.push(e);
+    }
+    this.group.add(this.head);
+
+    // bras fins, légèrement tendus vers l'avant (le modèle regarde vers -Z)
+    this.arms = [];
+    for (const s of [-1, 1]) {
+      const pivot = new THREE.Group(); pivot.position.set(s * 0.26, 1.42, 0);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.75, 6), skin);
+      arm.position.y = -0.37; arm.castShadow = true;
+      pivot.add(arm); pivot.rotation.x = -0.35; this.group.add(pivot); this.arms.push(pivot);
     }
 
-    // lueur rouge très discrète : on la devine dans le noir, sans la voir en entier
-    this.glow = new THREE.PointLight(0xff2a12, 0, 4, 2);
-    this.glow.position.set(0, 1.85, -0.35);
+    // petite lueur rouge : permet de la deviner dans le noir sans la montrer en entier
+    this.glow = new THREE.PointLight(0xff3a1a, 0, 7, 2);
+    this.glow.position.set(0, 1.7, -0.3);
     this.group.add(this.glow);
-    this.t = 0; this.twitch = 0; this.twitchT = 1; this.twitchTarget = new THREE.Euler();
+    this.t = 0;
+    this.fallback = [dress, this.head, ...this.arms];
+    modelsReady.then(() => this.useModel());
+  }
+
+  // remplace les formes simples par la nonne Blender (armature 57 os, 7 animations : Idle, Walk, HeadTurn, Spasm, Hunch, Joints, Crouch)
+  useModel() {
+    const m = models.gardienne;
+    if (!m) return;
+    this.fallback.forEach((o) => this.group.remove(o));
+    this.group.add(m);
+    m.traverse((o) => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.frustumCulled = false;
+      if (o.material.name === 'Yeux') { o.material = o.material.clone(); this.eyeMat = o.material; }
+      if (o.material.name === 'Tissu') o.material.emissive = new THREE.Color(0x07060a);
+    });
+    this.mixer = new THREE.AnimationMixer(m);
+    this.clips = {};
+    for (const c of models.gardienneAnims) this.clips[c.name] = this.mixer.clipAction(c);
+    this.cur = null; this.joints = 6 + Math.random() * 8;
+    this.play('Idle', 0);
+  }
+
+  play(name, fade = 0.3) {
+    const a = this.clips[name]; if (!a || this.cur === a) return;
+    a.reset().fadeIn(fade).play(); if (this.cur) this.cur.fadeOut(fade);
+    this.cur = a; this.curName = name;
   }
 
   update(dt, enemy, time) {
     this.group.position.set(enemy.pos.x, 0, enemy.pos.z);
     this.group.rotation.y = enemy.yaw;
-    const moving = enemy.speedNow > 0.1, chase = enemy.state === S.CHASE || enemy.state === S.CAPTURE;
-    const stunned = enemy.stunT > 0;
-    this.t += dt * (moving ? enemy.speedNow * 2.0 : 0.6);
-    const k = (v, target, rate) => v + (target - v) * Math.min(1, dt * rate);
-
-    // posture : voûtée ; en poursuite elle se penche en avant ; étourdie elle se plie
-    const lean = stunned ? 0.55 : chase ? 0.32 : 0.14;
-    this.body.rotation.x = k(this.body.rotation.x, -lean, 4);
-    // démarche qui tangue (pas de jambes visibles : la robe ondule et le corps roule)
-    const sw = moving ? Math.sin(this.t) : 0;
-    this.body.position.y = moving ? Math.abs(Math.sin(this.t)) * 0.035 : Math.sin(time * 0.9) * 0.008;
-    this.body.rotation.z = k(this.body.rotation.z, sw * (chase ? 0.09 : 0.06), 8);
-    this.torso.rotation.y = k(this.torso.rotation.y, sw * 0.12, 8);
-    this.dress.rotation.y = Math.sin(this.t * 0.5) * 0.04;
-    this.dress.scale.x = 1 + Math.sin(this.t * 2) * 0.015 * (moving ? 1 : 0.2);
-
-    // tête : à-coups brusques (pas naturels), penchée quand elle cherche
-    this.twitchT -= dt;
-    if (this.twitchT <= 0) {
-      this.twitchT = 0.4 + Math.random() * (chase ? 0.8 : 2.5);
-      const search = enemy.state === S.SEARCH || enemy.state === S.SUSPICIOUS;
-      this.twitchTarget.set((Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * (search ? 1.1 : 0.5), (Math.random() - 0.5) * 0.4 + (search ? 0.45 : 0.15));
+    const moving = enemy.speedNow > 0.1;
+    this.t += dt * (moving ? enemy.speedNow * 2.2 : 1);
+    this.group.position.y = moving ? Math.abs(Math.sin(this.t)) * 0.04 : 0;
+    this.group.rotation.z = moving ? Math.sin(this.t) * 0.03 : 0;
+    const stun = enemy.stunT > 0;
+    if (this.mixer) {
+      this.group.position.y = 0; this.group.rotation.z = 0;
+      if (stun) { this.group.rotation.x = -0.1; } else this.group.rotation.x *= 0.85;
+      let clip = 'Idle', ts = 1;
+      if (stun) { clip = 'Spasm'; ts = 1.4; }
+      else if (enemy.state === S.CAPTURE) { clip = 'Hunch'; ts = 1.2; }
+      else if (moving) { clip = 'Walk'; ts = Math.max(0.6, Math.min(2.6, enemy.speedNow / 1.1)); }
+      else if (enemy.state === S.SUSPICIOUS) clip = 'HeadTurn';
+      else if (enemy.state === S.SEARCH) clip = 'Crouch';
+      else { this.joints -= dt; if (this.joints < 0 && this.curName !== 'Joints') { this.joints = 7 + Math.random() * 9; this.jointsT = 3; } if (this.jointsT > 0) { this.jointsT -= dt; clip = 'Joints'; } }
+      this.play(clip, clip === 'Spasm' ? 0.08 : 0.35);
+      if (this.cur) this.cur.timeScale = ts;
+      this.mixer.update(dt);
+    } else if (stun) { // formes simples (pendant le chargement du modèle)
+      this.group.rotation.z = Math.sin(time * 22) * 0.12; this.group.rotation.x = -0.18 + Math.sin(time * 14) * 0.05;
+      this.head.rotation.x = 0.5 + Math.sin(time * 30) * 0.1;
+    } else { this.group.rotation.x *= 0.85; this.head.rotation.x *= 0.85; }
+    if (!this.mixer) {
+      this.arms.forEach((a, i) => { a.rotation.x = -(stun ? -1.2 + Math.sin(time * 25 + i) * 0.4 : -0.35 + (moving ? Math.sin(this.t + i * Math.PI) * 0.35 : Math.sin(time + i) * 0.04)); });
+      const tilt = enemy.state === S.SUSPICIOUS || enemy.state === S.SEARCH ? 0.35 : 0;
+      this.head.rotation.z += (Math.sin(time * 1.5) * 0.1 + tilt - this.head.rotation.z) * Math.min(1, dt * 4);
     }
-    const hr = chase ? 0 : 1;
-    this.neck.rotation.x = k(this.neck.rotation.x, chase ? 0.5 : 0.25, 6); // tête projetée en avant
-    this.head.rotation.x = k(this.head.rotation.x, this.twitchTarget.x * hr - (chase ? 0.35 : 0.1), 22);
-    this.head.rotation.y = k(this.head.rotation.y, this.twitchTarget.y * hr, 22);
-    this.head.rotation.z = k(this.head.rotation.z, this.twitchTarget.z * (chase ? 0.4 : 1), 22);
-    this.hair.rotation.x = k(this.hair.rotation.x, -this.head.rotation.x * 0.5 + (moving ? 0.08 : 0), 5); // les mèches restent pendantes
-
-    // bras : pendent et balancent avec retard ; en poursuite, tendus vers l'avant, doigts écartés
-    for (const a of this.arms) {
-      const phase = this.t + (a.s > 0 ? Math.PI : 0);
-      const target = chase ? -1.25 + Math.sin(phase * 1.3) * 0.12 : moving ? Math.sin(phase) * 0.28 - 0.05 : Math.sin(time * 0.7 + a.s) * 0.04;
-      a.swing = k(a.swing, target, chase ? 5 : 3);
-      a.sh.rotation.x = a.swing;
-      a.sh.rotation.z = k(a.sh.rotation.z, a.s * (chase ? 0.12 : 0.04), 4);
-      a.el.rotation.x = k(a.el.rotation.x, chase ? -0.25 : -0.12 - Math.max(0, -a.swing) * 0.3, 5);
-      a.wr.rotation.x = k(a.wr.rotation.x, chase ? -0.3 : 0.1, 5);
-      const curl = chase ? 0.25 + Math.sin(time * 9 + a.s) * 0.1 : 0.55 + Math.sin(time * 1.3 + a.s) * 0.08;
-      a.fingers.forEach((f, i) => { f.base.rotation.x = k(f.base.rotation.x, -curl * 0.6 - i * 0.02, 8); f.j.rotation.x = k(f.j.rotation.x, -curl, 8); });
-    }
-
-    const hot = chase ? 1 : enemy.state === S.SUSPICIOUS ? 0.45 : 0.05 + enemy.suspicion * 0.3;
-    this.eyeMat.color.setRGB(0.15 + hot * 0.85, 0.02 + hot * 0.04, 0.02);
-    this.glow.intensity = k(this.glow.intensity, hot * 1.4, 6);
+    const hot = enemy.state === S.CHASE || enemy.state === S.CAPTURE ? 1 : enemy.state === S.SUSPICIOUS ? 0.5 : 0.08 + enemy.suspicion * 0.4;
+    if (this.mixer) this.eyeMat.emissive.setRGB(hot * 1.0, hot * 0.05, hot * 0.03); // yeux noirs, rougeoyants en poursuite
+    else this.eyeMat.color.setRGB(0.35 + hot * 0.65, 0.04 + hot * 0.05, 0.03);
+    this.glow.intensity += (hot * 3.2 - this.glow.intensity) * Math.min(1, dt * 6);
   }
 }

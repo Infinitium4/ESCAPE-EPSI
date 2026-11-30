@@ -15,13 +15,15 @@ const LensShader = {
     hurt: { value: 0 }, // 0..1 : flash rouge (capture, trousse)
     blast: { value: 0 }, // 0..1 : souffle d'une explosion proche (éblouissement, image qui tremble)
     grain: { value: 0.025 },
+    vel: { value: new THREE.Vector2() }, // flou de mouvement directionnel quand on tourne vite (en UV)
+    flash: { value: 0 }, // 0..1 : éclair de bouche, sur-exposition de la caméra
     res: { value: new THREE.Vector2(1, 1) },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */`
-    uniform sampler2D tDiffuse; uniform float time, fear, hurt, blast, grain; uniform vec2 res;
+    uniform sampler2D tDiffuse; uniform float time, fear, hurt, blast, grain, flash; uniform vec2 res, vel;
     varying vec2 vUv;
     float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     void main() {
@@ -33,9 +35,20 @@ const LensShader = {
       float ca = (0.0012 + fear * 0.006 + blast * 0.02) * (0.3 + r2 * 3.0);
       vec2 dir = normalize(c + 1e-5) * ca;
       vec3 col;
-      col.r = texture2D(tDiffuse, uv + dir).r;
-      col.g = texture2D(tDiffuse, uv).g;
-      col.b = texture2D(tDiffuse, uv - dir).b;
+      if (dot(vel, vel) > 1e-7) { // flou de mouvement : on tourne vite la tête (caméra corporelle)
+        col = vec3(0.0);
+        for (int i = 0; i < 7; i++) {
+          vec2 o = vel * (float(i) / 6.0 - 0.5);
+          col.r += texture2D(tDiffuse, uv + o + dir).r;
+          col.g += texture2D(tDiffuse, uv + o).g;
+          col.b += texture2D(tDiffuse, uv + o - dir).b;
+        }
+        col /= 7.0;
+      } else {
+        col.r = texture2D(tDiffuse, uv + dir).r;
+        col.g = texture2D(tDiffuse, uv).g;
+        col.b = texture2D(tDiffuse, uv - dir).b;
+      }
       if (blast > 0.01) { // flou radial (onde de choc)
         vec3 acc = col;
         for (int i = 1; i <= 6; i++) acc += texture2D(tDiffuse, 0.5 + (uv - 0.5) * (1.0 - float(i) * 0.012 * blast)).rgb;
@@ -53,6 +66,8 @@ const LensShader = {
       col = mix(col, col * vec3(1.4, 0.25, 0.2) + vec3(0.12, 0.0, 0.0), hurt * (0.4 + r2 * 1.8));
       // éblouissement blanc-orangé
       col = mix(col, vec3(1.0, 0.92, 0.8), blast * blast * 0.45);
+      // éclair de bouche : la caméra sur-expose une fraction de seconde
+      col += flash * vec3(0.5, 0.42, 0.3) * (1.0 - r2);
       // grain animé (plus visible dans les ombres)
       float n = hash(vUv * res + fract(time * 13.7) * 100.0) - 0.5;
       col += n * grain * (1.3 - l);
@@ -91,12 +106,14 @@ export class Post {
     this.bloom.enabled = q !== 'med';
   }
 
-  render(dt, { fear = 0, hurt = 0, blast = 0, gun = false } = {}) {
+  render(dt, { fear = 0, hurt = 0, blast = 0, gun = false, vel = null, flash = 0 } = {}) {
     const u = this.lens.uniforms;
     u.time.value += dt;
     u.fear.value += (fear - u.fear.value) * Math.min(1, dt * 3);
     u.hurt.value = hurt;
     u.blast.value = blast;
+    u.flash.value = flash;
+    if (vel) u.vel.value.copy(vel); else u.vel.value.set(0, 0);
     this.gunPass.enabled = gun;
     this.composer.render(dt);
   }

@@ -9,8 +9,6 @@ export const S = {
   SEARCH: 'fouille',
   CHECK_HIDING: 'ouvre une armoire',
   CAPTURE: 'capture',
-  FLEE: 'fuite', // trop blessée : elle hurle et court se mettre à l'abri
-  REGEN: 'se soigne',
 };
 
 const angleDiff = (a, b) => {
@@ -21,8 +19,6 @@ const angleDiff = (a, b) => {
 };
 // Convention du jeu : avant = (-sin yaw, -cos yaw)
 const yawTo = (dx, dz) => Math.atan2(-dx, -dz);
-/** Mode imposteur : elle ne s'en prend pas à lui… sauf s'il a été démasqué. */
-const ignores = (p) => p.impostor && !p.exposed;
 
 export class Enemy {
   constructor(game) {
@@ -55,132 +51,15 @@ export class Enemy {
     this.pending = null; // montée/descente d'escalier en cours
     this.awayT = 25 + this.g.rng() * 20; // délai avant de rejoindre l'étage du joueur
     this.focus = null; // le joueur qu'elle traque
-    this.stunT = 0; this.hitCool = 0; this.stagger = 0; // stagger : impacts de M4 accumulés
-    this.doorT = 0; // pause quand elle ouvre une porte fermée
-    this.lit = null; // joueur dont la lampe l'éclaire (sans qu'elle le voie)
-    this.sawHide = false; // l'a-t-elle vu entrer dans le casier qu'elle va ouvrir ?
-    this.hp = CFG.enemy.hp; this.hurtT = 99; // points de vie, temps depuis la dernière blessure
-  }
-
-  /** Multiplicateurs : difficulté × montée en tension (CFG.rage). */
-  mul(k) { return this.D[k] * (1 + (CFG.rage[k] || 0) * (this.g.rage || 0)); }
-
-  /** Final : la porte d'entrée vient d'être déverrouillée. Elle rejoint le hall au plus vite. */
-  finale(floor, x, z) {
-    if (this.stunT > 0 || (this.state === S.CHASE && this.floor === floor)) return;
-    if (this.floor === floor) {
-      this.lastKnown = { x, z }; this.hideTarget = null; this.loseT = 0;
-      this.setState(S.INVESTIGATE); this.setPath(this.lastKnown);
-      return;
-    }
-    if (this.onPlayerFloor) return; // d'autres joueurs l'occupent là où elle est
-    const fls = this.g.levels[floor].flights;
-    if (!fls.length) return;
-    const st = fls[Math.floor(this.g.rng() * fls.length)];
-    this.pending = { t: CFG.rage.finaleDelay, floor, at: st.landing, chase: false };
-    this.path = []; this.hideTarget = null;
-    this.setState(S.PATROL);
+    this.stunT = 0; this.hitCool = 0;
   }
 
   /** Touchée par un tir : sonnée un instant (pas tuée), puis elle fonce sur le tireur. Immunité courte contre le tir en rafale. */
-  shotBy(p, stun = CFG.gun.stun) {
-    if (this.fleeing || this.stunT > 0 || this.hitCool > 0) return false;
-    this.stunT = stun; this.hitCool = CFG.gun.immune + stun;
-    this.focus = ignores(p) ? null : p; this.hideTarget = null; this.suspicion = 0.6;
+  shotBy(p) {
+    if (this.stunT > 0 || this.hitCool > 0) return;
+    this.stunT = CFG.gun.stun; this.hitCool = CFG.gun.immune + CFG.gun.stun;
+    this.focus = p; this.hideTarget = null; this.suspicion = 0.6;
     this.lastKnown = { x: p.pos.x, z: p.pos.z };
-    this.setState(S.INVESTIGATE);
-    this.setPath(this.lastKnown);
-    this.g.events.push({ type: 'enemyStun', floor: this.floor });
-    return true;
-  }
-
-  /** Blessure (balles, explosion). Renvoie true si elle s'enfuit (plus de PV, ou blessée pendant qu'elle se soigne). */
-  damage(dmg, by, from) {
-    if (!(dmg > 0)) return false;
-    this.hp = Math.max(0, this.hp - dmg); this.hurtT = 0;
-    if (this.state === S.FLEE) return true;
-    if (this.hp > 0 && this.state !== S.REGEN) return false;
-    this.startFlee(from);
-    return true;
-  }
-
-  /** Appât de l'imposteur (ou casier piégé) : elle vient voir ce point, en changeant d'étage s'il le faut. */
-  lureTo(floor, at) {
-    if (this.fleeing) return;
-    if (floor === this.floor) { this.hear({ x: at.x, z: at.z, radius: 999, type: 'distraction', source: 'world', floor, force: true }); return; }
-    const fls = this.g.levels[floor].flights;
-    if (!fls.length) return;
-    // elle arrive par l'escalier le plus proche du bruit, puis va voir
-    const st = fls.reduce((a, b) => (Math.hypot(a.landing.x - at.x, a.landing.z - at.z) < Math.hypot(b.landing.x - at.x, b.landing.z - at.z) ? a : b));
-    this.pending = { t: 3, floor, at: st.landing, chase: false, goTo: { x: at.x, z: at.z } };
-    this.path = []; this.hideTarget = null;
-  }
-
-  /** Événement « elle s'éloigne » : elle part vers l'étage le plus éloigné des survivants et y reste un moment. */
-  wander() {
-    const live = this.g.players.filter((p) => !p.down && !p.escaped && !ignores(p));
-    const n = this.g.levels.length;
-    if (n < 2) return false;
-    let best = -1, bd = -1;
-    for (let f = 0; f < n; f++) {
-      if (f === this.floor) continue;
-      const d = live.length ? Math.min(...live.map((p) => Math.abs(p.floor - f))) : 1;
-      if (d > bd) { bd = d; best = f; }
-    }
-    const fls = this.g.levels[best].flights;
-    if (!fls.length) return false;
-    const st = fls[Math.floor(this.g.rng() * fls.length)];
-    this.pending = { t: 2, floor: best, at: st.landing, chase: false, goTo: { x: st.landing.x, z: st.landing.z } };
-    this.path = []; this.hideTarget = null; this.focus = null; this.suspicion = 0;
-    this.awayT = 40; // elle ne revient pas tout de suite
-    this.setState(S.PATROL);
-    return true;
-  }
-
-  /** Casier piégé qui claque : elle sait qu'il y a quelqu'un dedans et vient l'ouvrir (retenir son souffle ne sauve pas). */
-  checkWardrobe(w) {
-    if (this.fleeing) return;
-    this.hideTarget = w; this.openT = 0; this.sawHide = true;
-    this.setState(S.CHECK_HIDING);
-    this.setPath(w.frontPos);
-  }
-
-  /** Elle hurle et court vers l'endroit de l'étage le plus éloigné des joueurs (et de celui qui tire). */
-  startFlee(from) {
-    const L = this.level;
-    this.stunT = 0; this.pending = null; this.hideTarget = null; this.focus = null; this.suspicion = 0; this.stagger = 0; this.doorT = 0;
-    this.g.events.push({ type: 'enemyFlee', floor: this.floor, x: this.pos.x, z: this.pos.z });
-    this.setState(S.FLEE);
-    const threats = this.g.players.filter((p) => !p.down && !p.escaped && p.floor === this.floor).map((p) => p.pos);
-    if (from) threats.push(from);
-    const far = (pt) => (threats.length ? Math.min(...threats.map((t) => Math.hypot(t.x - pt.x, t.z - pt.z))) : Math.hypot(pt.x - this.pos.x, pt.z - this.pos.z));
-    const cands = [...L.patrol, ...L.spots].map((pt) => ({ pt, d: far(pt) })).sort((a, b) => b.d - a.d);
-    this.path = [];
-    for (const { pt } of cands.slice(0, 6)) { this.setPath(pt); if (this.path.length) break; }
-  }
-
-  /** Fuite puis convalescence : elle ignore tout le monde ; une fois remise, elle reprend sa ronde. */
-  updateFlee(dt) {
-    const E = CFG.enemy;
-    const near = this.g.players.filter((p) => !p.down && !p.escaped && p.floor === this.floor);
-    this.dist = near.length ? Math.min(...near.map((p) => Math.hypot(p.pos.x - this.pos.x, p.pos.z - this.pos.z))) : 99;
-    this.seeing = false; this.suspicion = 0;
-    if (this.state === S.FLEE) {
-      this.follow(dt, E.fleeSpeed);
-      if (!this.path.length || this.stateT > 15) { this.setState(S.REGEN); this.speedNow = 0; }
-      return;
-    }
-    this.speedNow = 0;
-    if (this.hurtT > 1.5) this.hp = Math.min(E.hp, this.hp + E.regen * dt);
-    if (this.hp >= E.hp) { this.path = []; this.waitT = 0.5; this.setState(S.PATROL); }
-  }
-
-  /** Souffle d'une explosion : sonnée longtemps, même pendant son immunité aux balles ; elle vient ensuite voir le point d'impact. */
-  blast(stun, at) {
-    if (this.fleeing) return;
-    this.stunT = Math.max(this.stunT, stun); this.hitCool = CFG.gun.immune + this.stunT;
-    this.hideTarget = null; this.pending = null; this.suspicion = 0.6;
-    this.lastKnown = { x: at.x, z: at.z };
     this.setState(S.INVESTIGATE);
     this.setPath(this.lastKnown);
     this.g.events.push({ type: 'enemyStun', floor: this.floor });
@@ -190,9 +69,9 @@ export class Enemy {
   /** Niveau où elle se trouve (pas forcément celui du joueur). */
   get level() { return this.g.levels[this.floor]; }
   /** Joueurs encore "en jeu" sur l'étage où elle se trouve. */
-  get candidates() { return this.g.players.filter((p) => !p.down && !p.escaped && !ignores(p) && p.floor === this.floor); } // elle ignore l'imposteur (tant qu'il n'est pas démasqué)
+  get candidates() { return this.g.players.filter((p) => !p.down && !p.escaped && p.floor === this.floor); }
   get onPlayerFloor() { return this.candidates.length > 0; }
-  get focusPos() { return (this.focus || this.g.players.find((p) => !p.down && !p.escaped && !ignores(p)) || this.g.me).pos; }
+  get focusPos() { return (this.focus || this.g.players.find((p) => !p.down && !p.escaped) || this.g.me).pos; }
 
   setState(s) {
     if (this.state === s) return;
@@ -212,7 +91,7 @@ export class Enemy {
     const E = CFG.enemy;
     const dx = p.pos.x - this.pos.x, dz = p.pos.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
-    let range = E.vision * this.mul('vision');
+    let range = E.vision * this.D.vision;
     if (p.crouching) range *= E.crouchVisMul;
     if (!p.flashlight) range *= E.darkVisMul;
     const near = dist < E.senseRadius;
@@ -231,7 +110,6 @@ export class Enemy {
       const r = this.sees(p);
       if (r.visible && (!best || r.dist < best.dist)) best = { ...r, p };
     }
-    this.lit = best ? null : this.litBy();
     if (best) {
       this.focus = best.p;
       this.dist = best.dist;
@@ -246,42 +124,20 @@ export class Enemy {
       this.suspicion = Math.min(1, this.suspicion + dt / react);
       this.lastKnown = { x: best.p.pos.x, z: best.p.pos.z };
       this.lastSeenT = this.g.t;
-    } else if (this.lit) {
-      // un faisceau braqué sur elle : elle devient méfiante et regarde d'où il vient (sans jamais lancer la poursuite seule)
-      if (this.suspicion < E.lightCap) this.suspicion = Math.min(E.lightCap, this.suspicion + dt / E.lightNotice);
-      this.lastKnown = { x: this.lit.pos.x, z: this.lit.pos.z };
     } else {
       this.suspicion = Math.max(0, this.suspicion - dt * E.suspicionDecay);
     }
     return this.seeing;
   }
 
-  /** Joueur dont la lampe allumée est braquée sur elle (ligne dégagée), même hors de sa propre vision. */
-  litBy() {
-    const E = CFG.enemy;
-    for (const p of this.candidates) {
-      if (!p.flashlight || p.hidden) continue;
-      const dx = this.pos.x - p.pos.x, dz = this.pos.z - p.pos.z, d = Math.hypot(dx, dz);
-      if (d < 0.5 || d > E.lightRange) continue;
-      const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
-      if ((dx * fx + dz * fz) / d < Math.cos(E.lightCone)) continue;
-      if (this.level.los(p.pos.x, p.pos.z, this.pos.x, this.pos.z)) return p;
-    }
-    return null;
-  }
-
   /** Appelée à chaque son émis. L'ennemie ne sait jamais où est le joueur "par magie". */
-  get fleeing() { return this.state === S.FLEE || this.state === S.REGEN; }
-
   hear(s) {
-    if (this.fleeing) return; // elle ne pense qu'à se mettre à l'abri
     if (s.floor !== this.floor) return;
     if (s.source === 'enemy' || this.state === S.CAPTURE) return;
     const dx = s.x - this.pos.x, dz = s.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
     const runs = this.level.wallRuns(this.pos.x, this.pos.z, s.x, s.z);
-    let eff = s.force ? Infinity : s.radius * this.mul('hearing') * Math.pow(CFG.enemy.wallMuffle, runs); // force : appât, elle l'entend toujours
-    if (s.source === 'player' && this.g.alarm) eff *= CFG.events.alarmHearing; // l'alarme couvre les pas
+    const eff = s.radius * this.D.hearing * Math.pow(CFG.enemy.wallMuffle, runs);
     if (dist > eff) return;
     this.g.lastHeard = { x: s.x, z: s.z, type: s.type, t: this.g.t, dist, eff };
     if (this.state === S.CHASE) {
@@ -292,14 +148,6 @@ export class Enemy {
       return;
     }
     if (this.state === S.CHECK_HIDING && s.type !== 'distraction') return;
-    // elle entend respirer dans un casier : elle va l'ouvrir (retiens ton souffle quand elle ouvre !)
-    if (s.type === 'breath' && s.wardrobe && this.miss && this.miss.id === s.wardrobe.id && this.g.t - this.miss.t < 4) return; // elle vient d'y regarder
-    if (s.type === 'breath' && s.wardrobe) {
-      this.hideTarget = s.wardrobe; this.openT = 0; this.sawHide = false;
-      this.setState(S.CHECK_HIDING);
-      this.setPath(s.wardrobe.frontPos);
-      return;
-    }
     this.lastKnown = { x: s.x, z: s.z };
     this.hideTarget = null;
     this.setState(S.INVESTIGATE);
@@ -312,7 +160,7 @@ export class Enemy {
     const tracking = (this.seeing && this.focus === p) || (this.state === S.CHASE && this.g.t - this.lastSeenT < 0.8);
     if (!tracking) return;
     this.hideTarget = wardrobe;
-    this.openT = 0; this.sawHide = true;
+    this.openT = 0;
     this.suspicion = 0;
     this.setState(S.CHECK_HIDING);
     this.setPath(wardrobe.frontPos);
@@ -328,7 +176,6 @@ export class Enemy {
   follow(dt, speed) {
     const L = this.level, r = CFG.enemy.radius;
     while (this.path.length > 1 && L.walkableLine(this.pos, this.path[1], r)) this.path.shift();
-    if (this.doorT > 0) { this.doorT -= dt; this.speedNow = 0; return; } // elle ouvre une porte
     const n = this.path[0];
     if (!n) { this.speedNow = 0; return; }
     const dx = n.x - this.pos.x, dz = n.z - this.pos.z;
@@ -356,7 +203,6 @@ export class Enemy {
       const dist = Math.hypot(dx, dz);
       if (dist < 1.7 && (dx * dirx + dz * dirz) / (dist || 1) > 0.2) {
         d.open = true;
-        this.doorT = CFG.enemy.doorPause;
         this.g.events.push({ type: 'door', door: { id: d.id, x: d.x, z: d.z }, floor: this.floor, open: true, by: 'enemy' });
         this.g.emitSound({ x: d.x, z: d.z, radius: CFG.noise.doorOpen + 1, type: 'door', source: 'enemy', floor: this.floor });
       }
@@ -378,7 +224,6 @@ export class Enemy {
   // ---------- Décision ----------
   /** Le joueur vient de changer d'étage : elle le suit si elle le traquait. */
   onPlayerChangedFloor(p, from, to, oldPos) {
-    if (this.fleeing) return; // en fuite : elle ne suit personne dans les escaliers
     if (this.floor !== from) {
       this.awayT = Math.min(this.awayT, 20 + this.g.rng() * 20);
       return;
@@ -393,7 +238,7 @@ export class Enemy {
     if (!aware) return;
     const land = to.flight.landing;
     // temps pour rejoindre l'escalier (à vol d'oiseau) + montée
-    const delay = chasing ? 1.2 + dist / (CFG.enemy.chase * this.mul('chase')) : 4 + dist / CFG.enemy.investigate;
+    const delay = chasing ? 1.2 + dist / (CFG.enemy.chase * this.D.chase) : 4 + dist / CFG.enemy.investigate;
     this.pending = { t: delay, floor: to.floor, at: land, chase: chasing };
     this.hideTarget = null;
     this.suspicion = 0;
@@ -414,12 +259,6 @@ export class Enemy {
       this.path = [];
       this.stuckRef = { x: this.pos.x, z: this.pos.z };
       this.awayT = 25 + this.g.rng() * 25;
-      if (pd.goTo) { // attirée par un bruit précis (appât, casier piégé)
-        this.g.events.push({ type: 'enemyArrive', x: this.pos.x, z: this.pos.z, floor: this.floor });
-        this.lastKnown = { x: pd.goTo.x, z: pd.goTo.z }; this.suspicion = 0.5;
-        this.setState(S.INVESTIGATE); this.setPath(this.lastKnown);
-        return;
-      }
       if (this.onPlayerFloor) {
         this.g.events.push({ type: 'enemyArrive', x: this.pos.x, z: this.pos.z, floor: this.floor });
         const fp = this.candidates[0].pos;
@@ -434,16 +273,12 @@ export class Enemy {
     this.awayT -= dt;
     if (this.awayT > 0) return;
     // Elle monte/descend toute seule vers l'étage du joueur, par un escalier au hasard
-    const live = this.g.players.filter((q) => !q.down && !q.escaped && !ignores(q));
+    const live = this.g.players.filter((q) => !q.down && !q.escaped);
     if (!live.length) { this.awayT = 10; return; }
     const tp = live[Math.floor(this.g.rng() * live.length)];
     const targetFloor = tp.floor;
-    // elle arrive par l'escalier le plus éloigné des joueurs de cet étage (jamais sur le palier où tu te tiens)
     const opts = this.g.levels[targetFloor].flights;
-    const here = live.filter((q) => q.floor === targetFloor);
-    const away = (fl) => Math.min(...here.map((q) => Math.hypot(q.pos.x - fl.landing.x, q.pos.z - fl.landing.z)));
-    const sorted = [...opts].sort((a, b) => away(b) - away(a));
-    const st = sorted.length > 1 && this.g.rng() < 0.25 && away(sorted[1]) > 10 ? sorted[1] : sorted[0];
+    const st = opts[Math.floor(this.g.rng() * opts.length)];
     if (!st) { this.awayT = 30; return; }
     const land = st.landing;
     this.floor = targetFloor;
@@ -459,12 +294,8 @@ export class Enemy {
 
   update(dt) {
     if (this.hitCool > 0) this.hitCool -= dt;
-    if (this.stagger > 0) this.stagger = Math.max(0, this.stagger - dt * CFG.weapons.rifle.staggerDecay);
-    this.hurtT += dt;
-    if (this.state === S.FLEE || this.state === S.REGEN) { this.stateT += dt; this.updateFlee(dt); return; }
-    if (this.hurtT > CFG.enemy.passiveDelay) this.hp = Math.min(CFG.enemy.hp, this.hp + CFG.enemy.passiveRegen * dt);
     if (this.stunT > 0) { this.stunT -= dt; this.speedNow = 0; return; }
-    if (!this.onPlayerFloor || (this.pending && this.pending.goTo)) { this.updateAway(dt); return; }
+    if (!this.onPlayerFloor) { this.updateAway(dt); return; }
     const g = this.g, E = CFG.enemy;
     this.stateT += dt;
     this.speedNow = 0;
@@ -475,7 +306,7 @@ export class Enemy {
       this.hideTarget = null;
       this.loseT = 0;
       this.setState(S.CHASE);
-    } else if ((visible || this.lit) && [S.PATROL, S.INVESTIGATE, S.SEARCH].includes(this.state) && this.suspicion > 0.05) {
+    } else if (visible && [S.PATROL, S.INVESTIGATE, S.SEARCH].includes(this.state) && this.suspicion > 0.05) {
       this.sawLostT = 0;
       this.setState(S.SUSPICIOUS);
     }
@@ -509,7 +340,7 @@ export class Enemy {
           this.repathT = (this.repathT || 0) - dt;
           if (this.repathT <= 0 || !this.path.length) { this.setPath(this.focusPos); this.repathT = 0.3; }
         } else this.loseT += dt;
-        this.follow(dt, E.chase * this.mul('chase'));
+        this.follow(dt, E.chase * this.D.chase);
         if (visible && this.dist < E.captureDist && this.focus) { this.capture(this.focus); break; }
         if (!visible && this.loseT > E.loseTime * this.D.lose) this.beginSearch(this.lastKnown || this.pos, 2);
         break;
@@ -553,7 +384,7 @@ export class Enemy {
     const w = this.nearestWardrobe(this.pos, 5);
     if (w && !this.checkedWardrobes.has(w.id) && this.g.rng() < CFG.enemy.checkHideChance) {
       this.checkedWardrobes.add(w.id);
-      this.hideTarget = w; this.openT = 0; this.sawHide = false;
+      this.hideTarget = w; this.openT = 0;
       this.setState(S.CHECK_HIDING);
       this.setPath(w.frontPos);
       return;
@@ -590,21 +421,14 @@ export class Enemy {
     if (this.openT === 0) this.g.events.push({ type: 'wardrobeOpen', wardrobe: w });
     this.openT += dt;
     if (this.openT >= CFG.enemy.wardrobeOpenTime) {
-      const victim = this.g.players.find((q) => q.hidden === w && !ignores(q));
-      if (victim && victim.holdingBreath && !this.sawHide) {
-        // souffle retenu : elle ne remarque rien et referme
-        this.g.events.push({ type: 'wardrobeMiss', pid: victim.id });
-        this.miss = { id: w.id, t: this.g.t };
-        this.checkedWardrobes.add(w.id);
-        this.hideTarget = null; this.waitT = 1.2; this.setState(S.SEARCH);
-      } else if (victim) this.capture(victim);
+      const victim = this.g.players.find((q) => q.hidden === w);
+      if (victim) this.capture(victim);
       else { this.hideTarget = null; this.waitT = 1; this.setState(S.SEARCH); }
     }
   }
 
   /** Elle attrape p : trousse de secours = il se relève et elle est sonnée ; sinon il est à terre (solo : perdu). */
   capture(p) {
-    if (ignores(p)) { this.focus = null; return; }
     const r = this.g.downPlayer(p);
     this.g.events.push({ type: 'enemyGrab', pid: p.id, res: r });
     this.path = []; this.suspicion = 0; this.focus = null; this.hideTarget = null;
