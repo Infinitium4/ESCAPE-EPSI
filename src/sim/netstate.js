@@ -63,7 +63,7 @@ export function applySnapshot(g, s) {
       if (p.down) p.flashlight = false;
       // le serveur nous déplace seulement quand on se cache / sort d'une armoire, ou en cas d'écart important (téléportation)
       if (wasHidden !== v.h || Math.hypot(v.x - p.pos.x, v.z - p.pos.z) > 4 || v.f !== p.floor) {
-        if (v.f === p.floor || wasHidden !== v.h) { p.pos.x = v.x; p.pos.z = v.z; p.yaw = v.y; p.floor = v.f; }
+        if (v.f === p.floor || wasHidden !== v.h) { if (wasHidden === v.h) g.corrections = (g.corrections || 0) + 1; p.pos.x = v.x; p.pos.z = v.z; p.yaw = v.y; p.floor = v.f; }
       }
     } else {
       p.pos.x = v.x; p.pos.z = v.z; p.yaw = v.y; p.floor = v.f; p.stairY = v.sy;

@@ -37,6 +37,7 @@ export class Net {
           if (m.ok && k) this.game.me[k] = this.game.t + m.cd;
           else if (!m.ok) this.h.onAbilityFail?.(m.a);
         } else if (m.t === 'snap' && this.game) {
+          const now = performance.now(); if (this.lastSnap) { const gap = now - this.lastSnap; this.snapGap = gap; this.snapWorst = Math.max(this.snapWorst || 0, gap); } this.lastSnap = now;
           applySnapshot(this.game, m.s);
           this.pushEvents(m.ev);
         }

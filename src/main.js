@@ -137,7 +137,7 @@ let game = null, net = null;
 let mode = 'menu'; // menu | playing | paused | dead | won
 let yaw = 0, pitch = 0, bobT = 0, eye = CFG.player.eye;
 let fadeOn = false, floorFading = false;
-let deadT = 0, lockedOnce = false, acc = 0, last = performance.now(), time = 0;
+let deadT = 0, lockedOnce = false, lockedAt = 0, mousePrev = 0, acc = 0, last = performance.now(), time = 0;
 const keys = Object.create(null);
 const input = { mx: 0, mz: 0, yaw: 0, sprint: false, crouch: false, use: false, breath: false };
 
@@ -336,7 +336,11 @@ function showRole(g) {
 $('launchBtn').onclick = () => { settings.quality = $('optQual').value; settings.sens = parseFloat($('optSens').value); settings.bob = $('optBob').checked; audio.setVolume(parseFloat($('optVol').value)); applyQuality(); net.start($('optDiff').value, $('optImp').checked, $('optVariant').value); };
 $('leaveBtn').onclick = () => { const n = net; net = null; n?.close(); show('lobby', false); show('start', true); enterMenu(); };
 
-function lock() { try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* pas de pointer lock : on joue au clavier */ } }
+// unadjustedMovement : mouvement brut de la souris (évite les sauts de caméra de Chrome sous Windows) ; repli sans si refusé
+function lock() {
+  const plain = () => { try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* pas de pointer lock : on joue au clavier */ } };
+  try { const p = canvas.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(plain); } catch (e) { plain(); }
+}
 function pause() {
   if (mode !== 'playing') return;
   mode = 'paused'; $('pauseText').textContent = net ? 'La partie continue pour les autres : cache-toi vite !' : "L'école attend."; show('pause', true);
@@ -349,7 +353,7 @@ $('retryBtn').onclick = () => { if (!net) { startGame(); lock(); } };
 $('againBtn').onclick = () => { if (!net) { startGame(); lock(); } };
 $('resumeBtn').onclick = resume;
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas) lockedOnce = true;
+  if (document.pointerLockElement === canvas) { lockedOnce = true; lockedAt = performance.now(); }
   else if (lockedOnce && mode === 'playing') pause();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
@@ -357,6 +361,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) pause
 document.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   keys[e.code] = true;
+  if (e.code === 'F3') { e.preventDefault(); dbg.on = !dbg.on; $('dbgHud').style.display = dbg.on ? 'block' : 'none'; }
   if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
   if (mode === 'playing' && game) {
     if (e.code === 'KeyE') { if (readingNote()) closeNote(); else if (net) net.act('use'); else game.interact(); }
@@ -408,6 +413,11 @@ document.addEventListener('mouseup', (e) => { if (e.button === 0) mouseHeld = fa
 document.addEventListener('wheel', (e) => { if (mode === 'playing' && game && document.pointerLockElement === canvas) cycleWeapon(e.deltaY > 0 ? 1 : -1); }, { passive: true });
 document.addEventListener('mousemove', (e) => {
   if (mode !== 'playing' || document.pointerLockElement !== canvas) return;
+  // Chrome envoie parfois un mouvement énorme et faux (juste après la capture, ou quand une image rame) : on l'ignore
+  // (un vrai geste rapide accélère progressivement ; un faux saut surgit de nulle part)
+  const big = Math.max(Math.abs(e.movementX), Math.abs(e.movementY));
+  if (performance.now() - lockedAt < 150 || (big > 200 && big > 6 * (mousePrev + 5))) { dbg.spikes++; mousePrev = 0; return; }
+  mousePrev = big;
   const s = 0.0022 * settings.sens;
   yaw -= e.movementX * s;
   pitch = Math.max(-1.45, Math.min(1.45, pitch - e.movementY * s));
@@ -911,8 +921,48 @@ function updateCamera(dt) {
   flash.target.position.set(Math.sin(oy) * -6 + sway * 40 + Math.cos(bobT) * 0.05, Math.sin(op) * 6 + bob * 4, -6);
 }
 
+// ---------------------------------------------------------------- diagnostic (F3)
+const dbg = { on: false, spikes: 0, n: 0, sum: 0, worst: 0, hitches: 0, jumps: 0, ejumps: 0, lastJump: 0, t: 0, p: null, e: null, text: '' };
+{ const d = document.createElement('div'); d.id = 'dbgHud'; d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9999;display:none;font:12px/1.35 monospace;color:#9f9;background:rgba(0,0,0,.72);padding:6px 9px;white-space:pre;pointer-events:none'; document.body.append(d); }
+function updateDbg(rawMs) {
+  renderer.info.autoReset = false; dbg.calls = renderer.info.render.calls; dbg.tris = renderer.info.render.triangles; renderer.info.reset();
+  dbg.n++; dbg.sum += rawMs; dbg.worst = Math.max(dbg.worst, rawMs); if (rawMs > 50) dbg.hitches++;
+  if (game && game.me) {
+    const me = game.me, en = game.enemy;
+    if (dbg.p && dbg.p.f === me.floor) { const d = Math.hypot(me.pos.x - dbg.p.x, me.pos.z - dbg.p.z); if (d > 0.8 && !me.stairProgress) { dbg.jumps++; dbg.lastJump = d; } }
+    dbg.p = { x: me.pos.x, z: me.pos.z, f: me.floor };
+    if (en) { if (dbg.e && dbg.e.f === en.floor && Math.hypot(en.pos.x - dbg.e.x, en.pos.z - dbg.e.z) > 1.2) dbg.ejumps++; dbg.e = { x: en.pos.x, z: en.pos.z, f: en.floor }; }
+  }
+  dbg.t += rawMs;
+  if (dbg.t < 1000) return;
+  dbg.text = `FPS ${(1000 * dbg.n / dbg.t).toFixed(0)}   pire image ${dbg.worst.toFixed(0)} ms   saccades(>50ms)/s ${dbg.hitches}
+moi : sauts de position ${dbg.jumps} (dernier ${dbg.lastJump.toFixed(1)} m)   corrections serveur ${game?.corrections || 0}   sauts souris ignorés ${dbg.spikes}
+elle : sauts ${dbg.ejumps}   variante ${game?.variant || '-'}
+${net ? `réseau : snap toutes les ${(net.snapGap || 0).toFixed(0)} ms (pire ${(net.snapWorst || 0).toFixed(0)} ms)` : 'solo'}
+rendu : ${dbg.calls} appels, ${(dbg.tris / 1000).toFixed(0)}k triangles, pixelRatio ${renderer.getPixelRatio().toFixed(2)}`;
+  if (dbg.on) $('dbgHud').textContent = dbg.text;
+  dbg.n = 0; dbg.sum = 0; dbg.worst = 0; dbg.hitches = 0; dbg.t = 0; if (net) net.snapWorst = 0;
+}
+
+// En ligne, sa position n'arrive que 20 fois/s : on lisse l'affichage (sinon elle saccade).
+// La vue hérite de l'ennemie (état, animation…) et ne remplace que la position et l'angle.
+let eView = null;
+function enemyView(dt) {
+  const e = game.enemy;
+  if (!eView || Object.getPrototypeOf(eView) !== e || eView.floor !== e.floor || Math.hypot(e.pos.x - eView.pos.x, e.pos.z - eView.pos.z) > 3) {
+    eView = Object.create(e); eView.pos = { x: e.pos.x, z: e.pos.z }; eView.yaw = e.yaw; eView.floor = e.floor;
+    return eView;
+  }
+  const k = Math.min(1, dt * 12);
+  eView.pos.x += (e.pos.x - eView.pos.x) * k; eView.pos.z += (e.pos.z - eView.pos.z) * k;
+  let d = e.yaw - eView.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+  eView.yaw += d * k;
+  return eView;
+}
+
 // ---------------------------------------------------------------- boucle
 function frame(now) {
+  updateDbg(now - last);
   requestAnimationFrame(frame);
   const rawDt = Math.min(0.1, (now - last) / 1000);
   last = now;
@@ -964,7 +1014,7 @@ function frame(now) {
     world.fx.bleed(en.pos.x, en.pos.z, en.floor === me.floor && hp < lim ? 1 - hp / lim : 0);
   }
   avatars.update(rawDt, game, time);
-  enemyMesh.update(rawDt, game.enemy, time);
+  enemyMesh.update(rawDt, net ? enemyView(rawDt) : game.enemy, time);
   enemyMesh.group.visible = game.enemy.floor === me.floor;
 
   // lampe torche : vacille quand l'ennemie est proche
